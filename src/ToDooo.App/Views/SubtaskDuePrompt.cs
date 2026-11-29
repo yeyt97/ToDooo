@@ -39,23 +39,7 @@ internal static class SubtaskDuePrompt
         panel.Children.Add(datePicker);
         panel.Children.Add(timePicker);
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = xamlRoot,
-            Title = title,
-            Content = panel,
-            PrimaryButtonText = "确定",
-            SecondaryButtonText = current is null ? string.Empty : "清除",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-        dialog.RequestedTheme = theme;
-        ThemePalette.ApplyTextControlPalette(dialog.Resources);
-        dialog.Resources["ContentDialogBackground"] = ThemePalette.CreateDialogAcrylicBrush(theme == ElementTheme.Dark, tintMode);
-        dialog.Resources["ContentDialogBorderBrush"] = Application.Current.Resources["CardStrokeBrush"];
-        dialog.Resources["ContentDialogCornerRadius"] = new CornerRadius(8);
-        dialog.Resources["ContentDialogSmokeFill"] = new SolidColorBrush(Color.FromArgb(0x33, 0x00, 0x00, 0x00));
-
+        var dialog = CreateDialog(xamlRoot, theme, title, panel, Clearable.SecondaryButton, tintMode);
         var result = await dialog.ShowAsync();
         if (result == ContentDialogResult.Secondary)
         {
@@ -69,6 +53,63 @@ internal static class SubtaskDuePrompt
 
         var date = datePicker.Date.Date;
         return (true, date + (timePicker.SelectedTime ?? TimeSpan.Zero));
+    }
+
+    /// <summary>
+    /// 只问时间：日期已经由拖放决定，选好时间点「确定」就落库。
+    /// </summary>
+    public static async Task<(bool Confirmed, TimeSpan? Time)> ShowTimeAsync(
+        XamlRoot? xamlRoot,
+        ElementTheme theme,
+        TimeSpan? current,
+        string title = "设置时间",
+        Appearance.TintMode tintMode = Appearance.TintMode.Auto)
+    {
+        if (xamlRoot is null)
+        {
+            return (false, null);
+        }
+
+        var timePicker = new TimePicker
+        {
+            ClockIdentifier = "24HourClock",
+            MinuteIncrement = 5,
+            SelectedTime = RoundToFiveMinutes(current ?? DateTime.Now.TimeOfDay),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+
+        var dialog = CreateDialog(xamlRoot, theme, title, timePicker, Clearable.NoButton, tintMode);
+        var result = await dialog.ShowAsync();
+        return result == ContentDialogResult.Primary
+            ? (true, timePicker.SelectedTime ?? TimeSpan.Zero)
+            : (false, null);
+    }
+
+    private enum Clearable
+    {
+        NoButton,
+        SecondaryButton,
+    }
+
+    private static ContentDialog CreateDialog(
+        XamlRoot xamlRoot,
+        ElementTheme theme,
+        string title,
+        object content,
+        Clearable clearable,
+        Appearance.TintMode tintMode)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            Title = title,
+            Content = content,
+            PrimaryButtonText = "确定",
+            SecondaryButtonText = clearable == Clearable.SecondaryButton ? "清除" : string.Empty,
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        return DialogTheme.Apply(dialog, theme, tintMode);
     }
 
     private static TimeSpan RoundToFiveMinutes(TimeSpan value)

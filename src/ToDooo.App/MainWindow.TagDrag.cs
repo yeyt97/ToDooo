@@ -77,6 +77,15 @@ public sealed partial class MainWindow
             return;
         }
 
+        if (_lastUndoAction is { } lastUndo)
+        {
+            // 删除、批量删除、改期这些动作在提示条上已经写了「已删除…」，直接照做即可，
+            // 不用再问一遍「是否撤销」。
+            lastUndo();
+            args.Handled = true;
+            return;
+        }
+
         if (_quickUndoStack.Count > 0)
         {
             if (_undoConfirmPending)
@@ -89,13 +98,6 @@ public sealed partial class MainWindow
                 ShowUndoConfirm(description);
             }
 
-            args.Handled = true;
-            return;
-        }
-
-        if (_undoItems is { Count: > 0 } || _undoPostpone is { Count: > 0 })
-        {
-            UndoButton_Click(this, new RoutedEventArgs());
             args.Handled = true;
         }
     }

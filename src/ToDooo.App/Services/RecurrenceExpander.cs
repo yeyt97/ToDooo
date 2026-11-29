@@ -49,9 +49,11 @@ public static class RecurrenceExpander
         var startDate = master.Start.Date;
 
         // 先跳过窗口之前的迭代，避免长系列逐日走到窗口。
+        // 有 COUNT 时不跳：COUNT 是从系列起点数的，跳过去就会把计数算少，
+        // 尾巴上会多出几条本该已经结束的实例。
         var cursor = startDate;
         var emitted = 0;
-        if (cursor < from.Date.AddDays(-1))
+        if (count == 0 && cursor < from.Date.AddDays(-1))
         {
             var (skipEmits, skipDate) = FastForward(freq, cursor, from.Date.AddDays(-1), interval, master.Start.Day,
                 byDay, byMonthDay, startDate, count);
@@ -212,7 +214,11 @@ public static class RecurrenceExpander
 
                 if (byMonthDay.Count > 0)
                 {
-                    return byMonthDay.Contains(date.Day);
+                    // BYMONTHDAY 允许负数，-1 表示当月最后一天、-2 倒数第二天。
+                    var daysInMonth = DateTime.DaysInMonth(date.Year, date.Month);
+                    return byMonthDay.Any(day => day > 0
+                        ? day == date.Day
+                        : daysInMonth + day + 1 == date.Day);
                 }
 
                 if (byDay.Count > 0)

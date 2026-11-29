@@ -46,6 +46,8 @@ public static class UpdateInstaller
     /// <summary>
     /// 静默安装并重启。调用前应先让主窗口自行退出（这里只负责拉起安装程序）。
     /// 安装程序会等本进程退出后覆盖文件，装完再启动新版本。
+    /// 安装包先复制到临时目录再跑：直接在下载目录里执行的话，
+    /// 用户中途删了下载目录、或下载目录在只读位置，安装就会半途失败。
     /// </summary>
     public static bool TryLaunchInstaller(string setupPath)
     {
@@ -56,17 +58,31 @@ public static class UpdateInstaller
                 return false;
             }
 
+            // 复制出来再执行，原始下载文件留着给用户自己看（成功了由清理脚本删）。
+            var staged = Path.Combine(
+                Path.GetTempPath(),
+                $"ToDooo-setup-{Guid.NewGuid():N}{Path.GetExtension(setupPath)}");
+
+            try
+            {
+                File.Copy(setupPath, staged, overwrite: true);
+            }
+            catch
+            {
+                // 复制不动就直接用原路径，别因为「更稳妥」反而装不上。
+                staged = setupPath;
+            }
+
             var startInfo = new ProcessStartInfo
             {
-                FileName = setupPath,
+                FileName = staged,
                 // /SILENT 显示进度但不要求交互；/NORESTART 别让系统重启；
                 // /CLOSEAPPLICATIONS 由 Inno 关掉占用文件的进程；
                 // /AUTOUPDATE=1 让安装脚本在静默模式下也重新拉起应用。
                 Arguments = "/SILENT /NORESTART /CLOSEAPPLICATIONS /AUTOUPDATE=1",
                 UseShellExecute = true,
             };
-            Process.Start(startInfo);
-            return true;
+            return Process.Start(startInfo) is not null;
         }
         catch
         {
@@ -133,6 +149,9 @@ public static class UpdateInstaller
             "Add-Type -AssemblyName System.IO.Compression.FileSystem",
             $"$dest = '{Quote(appDir)}'",
             $"$archive = [System.IO.Compression.ZipFile]::OpenRead('{Quote(zipPath)}')",
+            // 第一段：整套解到临时目录。解压到一半失败时程序目录还是完整的旧版本。
+            "$stage = Join-Path $env:TEMP ('todooo-stage-' + [guid]::NewGuid().ToString('N'))",
+            "New-Item -ItemType Directory -Path $stage -Force | Out-Null",
             "try {",
             "  $files = @($archive.Entries | Where-Object { -not [string]::IsNullOrEmpty($_.Name) })",
             // 打包时外面套了一层 ToDooo 目录；不剥掉就会解压进 <程序目录>\ToDooo，等于没更新。
@@ -147,7 +166,7 @@ public static class UpdateInstaller
             "      $rel = $rel.Substring($root.Length)",
             "    }",
             "    if ($rel.Length -eq 0) { continue }",
-            "    $target = Join-Path $dest ($rel -replace '/', '\\')",
+            "    $target = Join-Path $stage ($rel -replace '/', '\\')",
             "    $parent = Split-Path -Parent $target",
             "    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }",
             "    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)",
@@ -155,10 +174,42 @@ public static class UpdateInstaller
             "  Write-Log 'extracted'",
             "}",
             "finally { $archive.Dispose() }",
+            // 第二段：临时目录里没有主程序就说明包是坏的，直接收摊并把旧版本开回来。
+            $"$stagedExe = Join-Path $stage 'ToDooo.exe'",
+            "if (-not (Test-Path -LiteralPath $stagedExe)) {",
+            "  Write-Log 'stage incomplete'",
+            "  Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue",
+            $"  Start-Process -FilePath '{Quote(exePath)}' -WorkingDirectory $dest",
+            "  exit 1",
+            "}",
+            // 第三段：整体换目录。旧目录改名留着，新目录放进去以后确认 exe 在，才算成功；
+            // 中间任何一步抛错都回滚，保证「至少还有一个能用的版本」。
+            "$destPath = $dest.TrimEnd('\\')",
+            "$destParent = Split-Path -Parent $destPath",
+            "$destLeaf = Split-Path -Leaf $destPath",
+            "$backupLeaf = $destLeaf + '.old-' + (Get-Date -Format 'yyyyMMddHHmmss')",
+            "try {",
+            "  Rename-Item -LiteralPath $destPath -NewName $backupLeaf",
+            "  Move-Item -LiteralPath $stage -Destination $destPath",
+            $"  if (-not (Test-Path -LiteralPath (Join-Path $destPath 'ToDooo.exe'))) {{ throw 'swap incomplete' }}",
+            "  Write-Log 'swapped'",
+            "}",
+            "catch {",
+            "  Write-Log \"swap failed: $_\"",
+            "  if (Test-Path -LiteralPath $destPath) { Remove-Item -LiteralPath $destPath -Recurse -Force -ErrorAction SilentlyContinue }",
+            "  $backupPath = Join-Path $destParent $backupLeaf",
+            "  if (Test-Path -LiteralPath $backupPath) {",
+            "    Rename-Item -LiteralPath $backupPath -NewName $destLeaf",
+            "    Write-Log 'rolled back'",
+            "  }",
+            $"  Start-Process -FilePath '{Quote(exePath)}' -WorkingDirectory $destParent",
+            "  exit 1",
+            "}",
             // 用户数据在 %LocalAppData%\ToDooo，不在程序目录，覆盖程序文件不会碰到它。
             $"Start-Process -FilePath '{Quote(exePath)}' -WorkingDirectory $dest",
             "Write-Log 'relaunched'",
-            "Start-Sleep -Seconds 2",
+            "Start-Sleep -Seconds 3",
+            "Remove-Item -LiteralPath (Join-Path $destParent $backupLeaf) -Recurse -Force -ErrorAction SilentlyContinue",
             $"Remove-Item -LiteralPath '{Quote(zipPath)}' -Force -ErrorAction SilentlyContinue",
             "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue",
             string.Empty);

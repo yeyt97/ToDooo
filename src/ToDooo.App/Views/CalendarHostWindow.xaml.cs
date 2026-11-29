@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Animation;
 using ToDooo.Helpers;
 using ToDooo.Interop;
 using ToDooo.Models;
@@ -48,7 +49,8 @@ public sealed partial class CalendarHostWindow : Window
         Action<TodoItem> editRequested,
         Action<TodoItem, DateTime> rescheduleRequested,
         Action<DateTime> createRequested,
-        Action collapseRequested)
+        Action collapseRequested,
+        CountdownStore? countdownStore = null)
     {
         _settings = settings;
         _collapseRequested = collapseRequested;
@@ -75,7 +77,8 @@ public sealed partial class CalendarHostWindow : Window
             createRequested,
             shape => Root.SetCursor(shape),
             calendarSync,
-            evt => _ = CalendarPane.ShowEventDetailAsync(evt));
+            evt => _ = CalendarPane.ShowEventDetailAsync(evt),
+            countdownStore: countdownStore);
 
         CalendarPane.HeaderDragPressed += HeaderDragPressed;
         CalendarPane.HeaderDragMoved += HeaderDragMoved;
@@ -83,6 +86,11 @@ public sealed partial class CalendarHostWindow : Window
         CalendarPane.HeaderDragCaptureLost += HeaderDragCaptureLost;
         CalendarPane.RightPanelCollapsedChanged += OnDrawerCollapsedChanged;
         CalendarPane.SetCloseRequested(collapseRequested);
+
+        // 恢复上次退出时的详情侧栏开合状态：重建窗口后左缘、上缘不动，先摆好侧栏再按最终宽度定窗。
+        _drawerStateRestored = true;
+        CalendarPane.ApplySavedDrawerState(_settings.Current.CalendarDetailsCollapsed);
+        _drawerStateRestored = false;
         CalendarPane.IsHostTopmost = () =>
             (NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64()
                 & NativeMethods.WS_EX_TOPMOST) != 0;
@@ -99,6 +107,9 @@ public sealed partial class CalendarHostWindow : Window
             UIElement.PointerReleasedEvent,
             new PointerEventHandler(Root_PointerReleased),
             handledEventsToo: true);
+
+        Root.PointerEntered += Root_PointerEntered;
+        Root.PointerExited += Root_PointerExited;
 
         _appWindow.Closing += (_, args) =>
         {
@@ -373,6 +384,25 @@ public sealed partial class CalendarHostWindow : Window
         }
     }
 
+    /// <summary>
+    /// 淡出：把整窗内容层（含卡片底色）的不透明度降下来，
+    /// 让窗口后面的东西透出来；毛玻璃底色同步变薄。
+    /// </summary>
+    private void ApplyFadeOpacity(double value)
+    {
+        Root.Opacity = value;
+        var dark = Appearance.IsDark((ThemeMode)_settings.Current.ThemeMode);
+        var baseOpacity = _settings.Current.WindowOpacity;
+        // 淡到 0.25 时把底色也压薄，透出窗口后面的内容。
+        var faded = baseOpacity * Math.Clamp(value, 0.15, 1.0);
+        if (_acrylic is not null)
+        {
+            WindowAcrylic.ApplyTint(_acrylic, Appearance.TintForOpacity(faded), dark,
+                (Appearance.TintMode)Math.Clamp(_settings.Current.WindowTintMode, 0, Appearance.TintCount - 1),
+                _settings.Current.CustomTintColor);
+        }
+    }
+
     /// <summary>记住日历窗口位置，下次打开回到原处。</summary>
     public void SaveCalendarPosition()
     {
@@ -418,12 +448,28 @@ public sealed partial class CalendarHostWindow : Window
                 : width;
             _settings.Current.CalendarWidth = Math.Max(MinLogicalWidth, fullWidth);
             _settings.Current.CalendarHeight = height;
-            _settings.Save();
         }
+
+        if (!_drawerStateSaved)
+        {
+            _settings.Current.CalendarDetailsCollapsed = CalendarPane.IsRightPanelCollapsed;
+        }
+
+        _settings.Save();
     }
+
+    private bool _drawerStateRestored;
+    private bool _drawerStateSaved;
 
     private void OnDrawerCollapsedChanged(object? sender, bool collapsed)
     {
+        if (!_drawerStateRestored)
+        {
+            _settings.Current.CalendarDetailsCollapsed = collapsed;
+            _settings.Save();
+            _drawerStateSaved = true;
+        }
+
         if (_hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
         {
             return;
@@ -504,7 +550,18 @@ public sealed partial class CalendarHostWindow : Window
 
     private void HeaderDragMoved(object? sender, PointerRoutedEventArgs e)
     {
-        if (Helpers.WindowDragHelper.TryMoveTouchDrag(_hwnd, Root, e))
+        var width = _dragStartRect.Right - _dragStartRect.Left;
+        var height = _dragStartRect.Bottom - _dragStartRect.Top;
+
+        // 触屏拖动也走同一套边缘吸附逻辑。
+        if (Helpers.WindowDragHelper.TryMoveTouchDrag(_hwnd, Root, e, (tx, ty) =>
+            {
+                var (sx, sy) = WindowSnap.SnapDragged(
+                    _hwnd, tx, ty, width, height, IntPtr.Zero, allowOffscreen: true);
+                NativeMethods.SetWindowPos(
+                    _hwnd, IntPtr.Zero, sx, sy, width, height,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            }))
         {
             return;
         }
@@ -514,8 +571,6 @@ public sealed partial class CalendarHostWindow : Window
             return;
         }
 
-        var width = _dragStartRect.Right - _dragStartRect.Left;
-        var height = _dragStartRect.Bottom - _dragStartRect.Top;
         var candidateX = _dragStartRect.Left + cursor.X - _dragStartCursor.X;
         var candidateY = _dragStartRect.Top + cursor.Y - _dragStartCursor.Y;
 
@@ -561,6 +616,8 @@ public sealed partial class CalendarHostWindow : Window
 
     private void Root_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
+        CancelCalendarAutoHideFade();
+        AnimateCalendarOpacity(1);
         UpdateResizeCursor(e.GetCurrentPoint(Root).Position);
         DockPointerEntered?.Invoke(this, EventArgs.Empty);
     }
@@ -572,7 +629,121 @@ public sealed partial class CalendarHostWindow : Window
             Root.SetCursor(null);
         }
 
+        if (!_settings.Current.AutoHide)
+        {
+            CancelCalendarAutoHideFade();
+            AnimateCalendarOpacity(1);
+        }
+        else
+        {
+            var delay = Math.Clamp(_settings.Current.AutoHideDelaySeconds, 0, 600);
+            if (delay == 0)
+            {
+                AnimateCalendarOpacity(0.25);
+            }
+            else
+            {
+                ScheduleCalendarAutoHideFade(TimeSpan.FromSeconds(delay));
+            }
+        }
+
         DockPointerExited?.Invoke(this, EventArgs.Empty);
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _calendarAutoHideTimer;
+
+    private void ScheduleCalendarAutoHideFade(TimeSpan delay)
+    {
+        CancelCalendarAutoHideFade();
+        _calendarAutoHideTimer = DispatcherQueue.CreateTimer();
+        _calendarAutoHideTimer.Interval = delay;
+        _calendarAutoHideTimer.IsRepeating = false;
+        _calendarAutoHideTimer.Tick += (timer, _) =>
+        {
+            timer.Stop();
+            _calendarAutoHideTimer = null;
+            // 鼠标回到窗口时 PointerEntered 会取消这个计时器，能走到这里说明已经离开满 N 秒。
+            if (_settings.Current.AutoHide)
+            {
+                AnimateCalendarOpacity(0.25);
+            }
+        };
+        _calendarAutoHideTimer.Start();
+    }
+
+    private void CancelCalendarAutoHideFade()
+    {
+        if (_calendarAutoHideTimer is null)
+        {
+            return;
+        }
+
+        _calendarAutoHideTimer.Stop();
+        _calendarAutoHideTimer = null;
+    }
+
+    private void AnimateCalendarOpacity(double target)
+    {
+        var alreadyInside = _calendarFadeTarget is not null
+            ? Math.Abs(_calendarFadeTarget.Value - target) < 0.01
+            : Math.Abs(Root.Opacity - target) < 0.01;
+        if (alreadyInside)
+        {
+            return;
+        }
+
+        _calendarFadeTarget = target;
+        _calendarFadeStartOpacity = Root.Opacity;
+        _calendarFadeStartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        // 整窗淡出：XAML 层 + 毛玻璃底色一起变透明，才能看到窗口后面的东西。
+        _calendarFadeTimer ??= DispatcherQueue.CreateTimer();
+        _calendarFadeTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _calendarFadeTimer.IsRepeating = true;
+        _calendarFadeTimer.Tick -= CalendarFadeTimer_Tick;
+        _calendarFadeTimer.Tick += CalendarFadeTimer_Tick;
+        _calendarFadeTimer.Start();
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _calendarFadeTimer;
+    private double? _calendarFadeTarget;
+    private double _calendarFadeStartOpacity;
+    private long _calendarFadeStartTicks;
+    private const int FadeDurationMs = 200;
+
+    private void CalendarFadeTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        try
+        {
+            if (_calendarFadeTarget is not { } target)
+            {
+                sender.Stop();
+                return;
+            }
+
+            var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _calendarFadeStartTicks) * 1000.0
+                / System.Diagnostics.Stopwatch.Frequency;
+            var t = Math.Clamp(elapsedMs / FadeDurationMs, 0.0, 1.0);
+            var eased = 1.0 - Math.Pow(1.0 - t, 3);
+            var value = _calendarFadeStartOpacity + (target - _calendarFadeStartOpacity) * eased;
+            ApplyFadeOpacity(value);
+
+            if (t >= 1.0)
+            {
+                sender.Stop();
+                ApplyFadeOpacity(target);
+                if (Math.Abs(target - 1.0) < 0.01)
+                {
+                    // 恢复常显时毛玻璃回到设置里的正常透明度。
+                    ApplyWindowMaterial();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            sender.Stop();
+            App.LogException(ex);
+        }
     }
 
     private void Root_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -726,10 +897,7 @@ public sealed partial class CalendarHostWindow : Window
             _ => null,
         });
     }
-
-    private void CloseAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        args.Handled = true;
-        _collapseRequested();
-    }
 }
+
+
+

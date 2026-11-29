@@ -173,6 +173,9 @@ public sealed partial class TodoEditorDialog : Window
     /// <summary>先摆到所属窗口正中间再激活；owner 为空就只按当前显示器兜底。</summary>
     public void ShowOver(AppWindow? owner)
     {
+        // 认 owner 当拥有窗口：从日历拖放弹出来时，日历重新激活也不会盖住编辑框。
+        ToDooo.Helpers.WindowOwnership.Attach(_hwnd, owner);
+
         // 先摆好位置和尺寸再显示：中途 Show 会让窗口按默认尺寸出现在旧位置，看着闪一下。
         MoveCenterOver(owner);
         ApplyLogicalSize(DpiScale.ForOwner(owner, _hwnd));

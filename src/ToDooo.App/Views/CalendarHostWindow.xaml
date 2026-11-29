@@ -14,10 +14,8 @@
         PointerCaptureLost="Root_PointerCaptureLost"
         PointerEntered="Root_PointerEntered"
         PointerExited="Root_PointerExited">
-        <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Key="Escape" Invoked="CloseAccelerator_Invoked" />
-        </Grid.KeyboardAccelerators>
         <Border
+            x:Name="SurfaceBorder"
             CornerRadius="0"
             Background="{ThemeResource CardBrush}"
             BorderThickness="0">

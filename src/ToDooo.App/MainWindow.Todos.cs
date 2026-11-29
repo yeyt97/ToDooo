@@ -41,7 +41,17 @@ public sealed partial class MainWindow : Window
     {
         AddBar.Visibility = Visibility.Visible;
         AddTaskButton.IsEnabled = false;
+        // 从 Collapsed 切到 Visible 的同一帧直接 Focus，TextBox 内部文本视图尚未完成布局，
+        // 会导致能打字但光标不闪烁；先强制布局并在下一帧兜底聚焦。
+        AddBar.UpdateLayout();
         AddTextBox.Focus(FocusState.Programmatic);
+        _dispatcher.TryEnqueue(() =>
+        {
+            if (AddBar.Visibility == Visibility.Visible)
+            {
+                AddTextBox.Focus(FocusState.Programmatic);
+            }
+        });
     }
     private void CloseAddBar()
     {
@@ -1137,13 +1147,19 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = CreateCardDialog(
-            "清除已完成",
-            $"将删除 {ViewModel.DoneCount} 条已完成待办，删除后可在底部撤销。",
-            "清除");
-
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (_settings.Current.ConfirmBeforeDelete)
         {
+            var dialog = CreateCardDialog(
+                "清除已完成",
+                $"确定删除 {ViewModel.DoneCount} 条已完成待办吗？",
+                "清除");
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            ViewModel.ClearCompleted();
+            UpdateFilterVisuals();
             return;
         }
 
@@ -1535,7 +1551,7 @@ public sealed partial class MainWindow : Window
         if (_menuItem is { } item)
         {
             ViewModel.Snooze(item, 10);
-            ShowBalloon("已推迟", $"{item.Title}：10 分钟后再提醒");
+            ShowToast($"{item.Title}：10 分钟后再提醒");
         }
     }
 
@@ -1544,19 +1560,30 @@ public sealed partial class MainWindow : Window
         _ = ConfirmDeleteAsync();
     }
 
-    private Task ConfirmDeleteAsync()
+    private async Task ConfirmDeleteAsync()
     {
         if (_menuItem is not { } item)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        // 直接删除并浮出底部「撤销」条，不弹全屏遮罩确认框打断操作。
+        var label = item.Title.Length > 18 ? item.Title[..18] + "…" : item.Title;
+        if (_settings.Current.ConfirmBeforeDelete)
+        {
+            var dialog = CreateCardDialog("删除待办", $"确定删除「{label}」吗？", "删除");
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            ViewModel.Delete(item);
+            UpdateFilterVisuals();
+            return;
+        }
+
         ViewModel.Delete(item);
         UpdateFilterVisuals();
-        var label = item.Title.Length > 18 ? item.Title[..18] + "…" : item.Title;
         ShowUndo($"已删除「{label}」", new List<TodoItem> { item });
-        return Task.CompletedTask;
     }
 
     private async Task EditItemAsync(TodoItem item, AppWindow? owner = null)

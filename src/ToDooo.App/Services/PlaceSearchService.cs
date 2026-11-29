@@ -446,7 +446,7 @@ public static class PlaceSearchService
             {
                 var path = RecentPlacesPath;
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, JsonSerializer.Serialize(list));
+                AtomicFile.WriteAllText(path, JsonSerializer.Serialize(list));
             }
             catch
             {

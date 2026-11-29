@@ -11,6 +11,12 @@ public sealed class TodoRepository
     private readonly string? _backupDir;
     private DateTime _lastBackupDate;
 
+    /// <summary>写库失败时通知上层；参数是一句给用户看的短文案。</summary>
+    public event Action<string>? WriteFailed;
+
+    /// <summary>最近一次写库失败的原因，便于诊断。</summary>
+    public string? LastWriteError { get; private set; }
+
     public TodoRepository(string databasePath, string? backupDir = null)
     {
         _databasePath = databasePath;
@@ -19,6 +25,8 @@ public sealed class TodoRepository
         {
             DataSource = databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
+            // 日历同步与界面会同时写同一个库：给足等待时间，别一撞上就抛 SQLITE_BUSY。
+            DefaultTimeout = 5,
         }.ToString();
     }
 
@@ -243,7 +251,8 @@ public sealed class TodoRepository
         }
     }
 
-    public void Add(TodoItem item)
+    public void Add(TodoItem item) => Guarded("新增待办", () => AddCore(item));
+    private void AddCore(TodoItem item)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
@@ -293,7 +302,10 @@ public sealed class TodoRepository
         }
     }
 
-    public void AddSubtask(long todoId, SubtaskItem subtask)
+    public void AddSubtask(long todoId, SubtaskItem subtask) =>
+        Guarded("新增子任务", () => AddSubtaskCore(todoId, subtask));
+
+    private void AddSubtaskCore(long todoId, SubtaskItem subtask)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
@@ -312,7 +324,9 @@ public sealed class TodoRepository
         subtask.Id = (long)(command.ExecuteScalar() ?? 0L);
     }
 
-    public void UpdateSubtask(SubtaskItem subtask)
+    public void UpdateSubtask(SubtaskItem subtask) => Guarded("更新子任务", () => UpdateSubtaskCore(subtask));
+
+    private void UpdateSubtaskCore(SubtaskItem subtask)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
@@ -336,7 +350,9 @@ public sealed class TodoRepository
         command.ExecuteNonQuery();
     }
 
-    public void DeleteSubtask(long id)
+    public void DeleteSubtask(long id) => Guarded("删除子任务", () => DeleteSubtaskCore(id));
+
+    private void DeleteSubtaskCore(long id)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
@@ -345,7 +361,9 @@ public sealed class TodoRepository
         command.ExecuteNonQuery();
     }
 
-    public void Update(TodoItem item)
+    public void Update(TodoItem item) => Guarded("保存待办", () => UpdateCore(item));
+
+    private void UpdateCore(TodoItem item)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
@@ -369,7 +387,9 @@ public sealed class TodoRepository
         command.ExecuteNonQuery();
     }
 
-    public void Delete(long id)
+    public void Delete(long id) => Guarded("删除待办", () => DeleteCore(id));
+
+    private void DeleteCore(long id)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
@@ -382,7 +402,10 @@ public sealed class TodoRepository
     }
 
     /// <summary>拖动排序后批量写回 sort_order：单连接 + 单事务，避免逐条开连接。</summary>
-    public void UpdateOrders(IEnumerable<TodoItem> items)
+    public void UpdateOrders(IEnumerable<TodoItem> items) =>
+        Guarded("保存排序", () => UpdateOrdersCore(items));
+
+    private void UpdateOrdersCore(IEnumerable<TodoItem> items)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
@@ -407,7 +430,9 @@ public sealed class TodoRepository
         transaction.Commit();
     }
 
-    public void ClearCompleted()
+    public void ClearCompleted() => Guarded("清除已完成", ClearCompletedCore);
+
+    private void ClearCompletedCore()
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
@@ -422,7 +447,33 @@ public sealed class TodoRepository
     {
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
+
+        // WAL 下 synchronous=FULL 每次提交都要 fsync，而待办编辑是一次一条的短写，
+        // 这个开销直接落在 UI 线程上。WAL + NORMAL 仍是崩溃安全的（只可能丢最后一次提交
+        // 的那一条，而它本来就还没写成功），但写延迟明显低。
+        // temp_store=MEMORY 省掉筛选/排序时的临时文件。
+        using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;";
+        pragma.ExecuteNonQuery();
+
         return connection;
+    }
+
+    /// <summary>
+    /// 写库时出错就把原因抛给上层提示，而不是让异常冲出事件处理把进程带走——
+    /// 进程一没，用户还没保存的编辑就彻底没了。
+    /// </summary>
+    private void Guarded(string operation, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception exception)
+        {
+            LastWriteError = $"{operation}失败：{exception.Message}";
+            WriteFailed?.Invoke($"{operation}没有写入数据库");
+        }
     }
 
     private static void Bind(SqliteCommand command, TodoItem item)

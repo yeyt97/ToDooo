@@ -51,9 +51,17 @@ public sealed class AppSettings
 
     /// <summary>
     /// 月视图滚动时的月份提示样式：
-    /// 0 = 关闭；1 = 顶部胶囊（默认）；2 = 背景大水印；3 = 胶囊 + 水印。
+    /// 0 = 关闭；1 = 顶部胶囊（默认）；2 = 背景大水印。
     /// </summary>
     public int CalendarScrollMonthHintMode { get; set; } = 1;
+
+    /// <summary>一周第一天（对应 System.DayOfWeek：0=周日，1=周一，…，6=周六；默认周一）。</summary>
+    public int CalendarFirstDayOfWeek { get; set; } = (int)DayOfWeek.Monday;
+
+
+
+    /// <summary>日历左侧详情侧栏是否收起（记住上次开合状态；默认展开）。</summary>
+    public bool CalendarDetailsCollapsed { get; set; }
 
     /// <summary>日历窗口上次的位置（屏幕像素）；为空则打开时摆到主窗口旁边。</summary>
     public int? CalendarX { get; set; }
@@ -67,10 +75,13 @@ public sealed class AppSettings
     /// <summary>日历里是否显示本地待办；关闭后只显示 iCloud 日程。</summary>
     public bool CalendarShowTodos { get; set; } = true;
 
-    /// <summary>日历条目基准字号（8–16，默认 10）。</summary>
-    public double CalendarFontSize { get; set; } = 10.0;
+    /// <summary>日历条目基准字号（8–16，默认 12）。</summary>
+    public double CalendarFontSize { get; set; } = 12.0;
 
     public int ThemeMode { get; set; }
+
+    /// <summary>新建日程时默认选中的日历（来源 Href）；空表示用第一个可见日历。</summary>
+    public string DefaultCalendarHref { get; set; } = string.Empty;
 
     /// <summary>启动时默认选中的筛选标签：0=全部，1=进行中，2=重要，3=已完成。</summary>
     public int DefaultTab { get; set; }
@@ -108,6 +119,12 @@ public sealed class AppSettings
     /// <summary>鼠标离开窗口时自动变淡、移回恢复。</summary>
     public bool AutoHide { get; set; }
 
+    /// <summary>日历窗口是否也在鼠标移开时变淡（跟随主窗口同一个开关）。</summary>
+    public bool CalendarAutoHide { get; set; }
+
+    /// <summary>日历窗口鼠标离开多少秒后变淡；0 = 立即（与主窗口各自独立）。</summary>
+    public int CalendarAutoHideDelaySeconds { get; set; } = 3;
+
     /// <summary>上次检查更新的日期（yyyy-MM-dd）；用于每日只查一次。</summary>
     public string LastUpdateCheckDate { get; set; } = string.Empty;
 
@@ -115,13 +132,18 @@ public sealed class AppSettings
     public string PendingUpdateVersion { get; set; } = string.Empty;
 
     /// <summary>鼠标离开多少秒后变淡；0 = 立即变淡。</summary>
-    public int AutoHideDelaySeconds { get; set; }
+    public int AutoHideDelaySeconds { get; set; } = 3;
 
     /// <summary>
     /// 自定义底色（调色盘选的颜色），空串表示用预设方案。
     /// 存 #RRGGBB，深色窗口下会自动压暗、浅色下提亮。
     /// </summary>
     public string CustomTintColor { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 自定义主题色（强调色），空串表示跟随系统主题色。存 #RRGGBB。
+    /// </summary>
+    public string CustomAccentColor { get; set; } = string.Empty;
 
     /// <summary>智能视图总开关：关闭后主窗口不显示这一栏，设置里也不展开选项。</summary>
     public bool SmartViewEnabled { get; set; } = true;
@@ -131,6 +153,12 @@ public sealed class AppSettings
 
     /// <summary>全局呼出快捷键：0=关闭，1=Ctrl+Alt+T，2=Ctrl+Shift+T，3=Alt+Q。</summary>
     public int GlobalHotkeyMode { get; set; } = 1;
+
+    /// <summary>删除待办/日程/倒数日时是否先弹窗确认；false 表示直接删除并显示撤销浮窗。</summary>
+    public bool ConfirmBeforeDelete { get; set; }
+
+    /// <summary>撤销浮窗显示时长（秒），默认 4 秒，范围 2–30。</summary>
+    public int UndoToastSeconds { get; set; } = 4;
 
     /// <summary>快速记一条快捷键：0=关闭，1=Ctrl+Alt+N，2=Ctrl+Shift+N，3=Alt+N。</summary>
     public int QuickAddHotkeyMode { get; set; }

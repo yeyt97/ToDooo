@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ToDooo.Helpers;
 using ToDooo.Models;
 using ToDooo.Services;
 
@@ -59,7 +60,7 @@ public sealed partial class MainViewModel : ObservableObject
         _repository = repository;
     }
 
-    public ObservableCollection<TodoItem> Items { get; } = new();
+    public ObservableCollection<TodoItem> Items { get; } = new BulkObservableCollection<TodoItem>();
 
     /// <summary>可替换的当前时间来源：单元测试注入固定时钟，生产默认真实时间。</summary>
     public Func<DateTime> Clock { get; set; } = () => DateTime.Now;
@@ -92,12 +93,50 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool IsEmpty => Items.Count == 0;
 
-    public string EmptyTitle => _searchQuery.Length > 0 ? "没有找到匹配的待办" : "还没有待办";
+    /// <summary>列表为空时的原因：区分「真的没有」「搜不到」「筛不出来」，三者的出路不一样。</summary>
+    public enum EmptyReason
+    {
+        NoTodos,
+        Search,
+        Filter,
+    }
 
-    public string EmptyDescription => _searchQuery.Length > 0
-        ? "换个关键词，或清空搜索看全部"
-        : "点颜色栏右侧 + 新建待办 · 标题里可以直接写时间";
+    public EmptyReason EmptyState => _searchQuery.Length > 0
+        ? EmptyReason.Search
+        : SelectedTag != -1 || Filter != TodoFilter.All || SelectedSmartView != -1 || SelectedDoneRange != 0
+            ? EmptyReason.Filter
+            : EmptyReason.NoTodos;
 
+    public string EmptyTitle => EmptyState switch
+    {
+        EmptyReason.Search => "没有找到匹配的待办",
+        EmptyReason.Filter => "这个筛选下没有待办",
+        _ => "还没有待办",
+    };
+
+    public string EmptyDescription => EmptyState switch
+    {
+        EmptyReason.Search => "换个关键词，或者清空搜索看全部。",
+        EmptyReason.Filter => "换个筛选条件，或者直接新建一条。",
+        _ => "点上面的 + 新建待办，标题里可以直接写时间。",
+    };
+
+    public string EmptyActionText => EmptyState switch
+    {
+        EmptyReason.Search => "清空搜索",
+        EmptyReason.Filter => "查看全部",
+        _ => "新建待办",
+    };
+
+    /// <summary>清掉所有筛选条件，回到「全部」。</summary>
+    public void ClearFilters()
+    {
+        SelectedTag = -1;
+        SelectedSmartView = -1;
+        SelectedDoneRange = 0;
+        Filter = TodoFilter.All;
+        ApplyFilter();
+    }
     public bool HasCompleted => DoneCount > 0;
 
     public bool HasOverdue => _all.Any(item =>
@@ -348,32 +387,6 @@ public sealed partial class MainViewModel : ObservableObject
 
         ApplyFilter();
         NotifyDataChanged();
-    }
-
-    public int ImportItems(IEnumerable<TodoItem> imported)
-    {
-        var count = 0;
-        foreach (var item in imported)
-        {
-            item.Title = item.Title.Trim();
-            if (item.Title.Length == 0)
-            {
-                continue;
-            }
-
-            item.Id = 0;
-            _repository.Add(item);
-            _all.Add(item);
-            count++;
-        }
-
-        if (count > 0)
-        {
-            ApplyFilter();
-            NotifyDataChanged();
-        }
-
-        return count;
     }
 
     public void ApplyEdit(
@@ -958,9 +971,9 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _all.Sort(CompareItems);
 
-        Items.Clear();
         var now = DateTime.Now;
         var today = now.Date;
+        var visible = new List<TodoItem>(_all.Count);
         foreach (var item in _all)
         {
             if (Matches(item))
@@ -978,9 +991,13 @@ public sealed partial class MainViewModel : ObservableObject
                     item.SubtasksExpanded = true;
                 }
 
-                Items.Add(item);
+                visible.Add(item);
             }
         }
+
+        // 一次性换掉整个可见集合：逐条 Add 会让列表控件为每条都插入一次并排队布局，
+        // 切筛选、敲搜索字时这点开销是能感觉到的。
+        ((BulkObservableCollection<TodoItem>)Items).ReplaceAll(visible);
 
         RefreshCounts();
     }

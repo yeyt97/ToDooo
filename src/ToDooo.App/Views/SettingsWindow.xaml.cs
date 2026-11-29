@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using ToDooo.Helpers;
 using ToDooo.Interop;
 using ToDooo.Models;
@@ -37,8 +38,6 @@ public sealed partial class SettingsWindow : Window
     private readonly SettingsService _settings;
     private readonly Action _settingsChanged;
     private readonly Action? _settingsChangedForExit;
-    private readonly Func<Task> _exportRequested;
-    private readonly Func<Task>? _importRequested;
     private readonly CalendarSyncService? _calendarSync;
     private bool _calendarReady;
     private readonly IntPtr _hwnd;
@@ -55,15 +54,11 @@ public sealed partial class SettingsWindow : Window
     public SettingsWindow(
         SettingsService settings,
         Action settingsChanged,
-        Func<Task> exportRequested,
-        Func<Task>? importRequested = null,
         CalendarSyncService? calendarSync = null,
         Action? exitRequested = null)
     {
         _settings = settings;
         _settingsChanged = settingsChanged;
-        _exportRequested = exportRequested;
-        _importRequested = importRequested;
         _calendarSync = calendarSync;
         _settingsChangedForExit = exitRequested;
 
@@ -95,6 +90,7 @@ public sealed partial class SettingsWindow : Window
         StickyAutoDockTopToggle.IsOn = settings.Current.StickyAutoDockTop;
         BuildStickyColorSwatches();
         BuildTintSwatches();
+        BuildAccentSwatches();
         StartupToggle.IsOn = StartupService.IsEnabled;
         AutoHideToggle.IsOn = settings.Current.AutoHide;
         AutoHideDelayBox.Value = Math.Clamp(settings.Current.AutoHideDelaySeconds, 0, 600);
@@ -106,6 +102,11 @@ public sealed partial class SettingsWindow : Window
         DefaultTabBox.SelectedIndex = Math.Clamp(settings.Current.DefaultTab, 0, 3);
         HotkeyBox.SelectedIndex = Math.Clamp(settings.Current.GlobalHotkeyMode, 0, 3);
         QuickAddHotkeyBox.SelectedIndex = Math.Clamp(settings.Current.QuickAddHotkeyMode, 0, 3);
+        DeleteModeBox.SelectedIndex = settings.Current.ConfirmBeforeDelete ? 1 : 0;
+        UndoToastSecondsBox.Value = Math.Clamp(settings.Current.UndoToastSeconds, 2, 30);
+        UndoToastSecondsRow.Visibility = settings.Current.ConfirmBeforeDelete
+            ? Visibility.Collapsed
+            : Visibility.Visible;
         BuildSmartViewList();
         ColorTagToggle.IsOn = settings.Current.ColorTagsEnabled;
         ColorTagOptions.Visibility = settings.Current.ColorTagsEnabled
@@ -254,6 +255,7 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
+        AppearancePage.Visibility = tag == "appearance" ? Visibility.Visible : Visibility.Collapsed;
         GeneralPage.Visibility = tag == "general" ? Visibility.Visible : Visibility.Collapsed;
         RemindersPage.Visibility = tag == "reminders" ? Visibility.Visible : Visibility.Collapsed;
         CalendarPage.Visibility = tag == "calendar" ? Visibility.Visible : Visibility.Collapsed;
@@ -261,6 +263,7 @@ public sealed partial class SettingsWindow : Window
 
         SectionTitle.Text = tag switch
         {
+            "appearance" => "外观",
             "reminders" => "提醒事项",
             "calendar" => "日历",
             "sticky" => "便签",
@@ -274,7 +277,8 @@ public sealed partial class SettingsWindow : Window
     private void UpdateNavSelectionVisuals(string selectedTag)
     {
         // XAML 加载过程中 Checked 可能先于其它元素就绪触发，等全部就位后再画。
-        if (NavGeneralBar is null || NavRemindersBar is null || NavCalendarBar is null || NavStickyBar is null)
+        if (NavGeneralBar is null || NavRemindersBar is null || NavCalendarBar is null || NavStickyBar is null ||
+            NavAppearanceBar is null)
         {
             return;
         }
@@ -295,6 +299,7 @@ public sealed partial class SettingsWindow : Window
             text.Foreground = selected ? primary : secondary;
         }
 
+        Apply(NavAppearance, NavAppearanceBar, NavAppearanceIcon, NavAppearanceText, selectedTag == "appearance");
         Apply(NavGeneral, NavGeneralBar, NavGeneralIcon, NavGeneralText, selectedTag == "general");
         Apply(NavReminders, NavRemindersBar, NavRemindersIcon, NavRemindersText, selectedTag == "reminders");
         Apply(NavCalendar, NavCalendarBar, NavCalendarIcon, NavCalendarText, selectedTag == "calendar");
@@ -302,6 +307,7 @@ public sealed partial class SettingsWindow : Window
     }
 
     private string CurrentNavTag() =>
+        NavAppearance.IsChecked == true ? "appearance" :
         NavGeneral.IsChecked == true ? "general" :
         NavReminders.IsChecked == true ? "reminders" :
         NavSticky.IsChecked == true ? "sticky" : "calendar";
@@ -694,10 +700,12 @@ public sealed partial class SettingsWindow : Window
 
         // 深浅主题下底色是两个色值，切换后色块要重画才所见即所得。
         BuildTintSwatches();
+        BuildAccentSwatches();
         _settingsChanged();
     }
 
     private readonly List<Button> _tintSwatches = new();
+    private Button? _customTintButton;
 
     /// <summary>
     /// 底色用色块预览：每个方案画成一个半深半浅的圆片（左深右浅），
@@ -770,45 +778,18 @@ public sealed partial class SettingsWindow : Window
             TintSwatchPanel.Children.Add(button);
         }
 
-        // 最后一个是调色盘入口：彩色渐变圆片，点开自选颜色。
-        var customButton = new Button
-        {
-            Width = 38,
-            Height = 38,
-            MinWidth = 0,
-            MinHeight = 0,
-            Padding = new Thickness(0),
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(19),
-            Background = _settings.Current.CustomTintColor is { Length: > 0 }
-                ? (Brush)Application.Current.Resources["SegmentSelectedBrush"]
-                : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Content = new Border
-            {
-                Width = 26,
-                Height = 26,
-                CornerRadius = new CornerRadius(13),
-                BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0x80, 0x80, 0x80)),
-                Background = new LinearGradientBrush
-                {
-                    StartPoint = new Windows.Foundation.Point(0, 0),
-                    EndPoint = new Windows.Foundation.Point(1, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Microsoft.UI.Colors.Red, Offset = 0 },
-                        new GradientStop { Color = Microsoft.UI.Colors.Yellow, Offset = 0.28 },
-                        new GradientStop { Color = Microsoft.UI.Colors.Lime, Offset = 0.5 },
-                        new GradientStop { Color = Microsoft.UI.Colors.Cyan, Offset = 0.72 },
-                        new GradientStop { Color = Microsoft.UI.Colors.Blue, Offset = 1 },
-                    },
-                },
-            },
-        };
-        ToolTipService.SetToolTip(customButton, "自定义颜色");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(customButton, "底色 自定义颜色");
-        customButton.Click += async (_, _) => await PickCustomTintAsync();
-        TintSwatchPanel.Children.Add(customButton);
+        // 最后一个是自定义色入口：与主题色的自定义调色盘按钮保持一致。
+        var paletteColor = hasCustom && Appearance.CustomTintColors(_settings.Current.CustomTintColor, dark: true) is { } customTint
+            ? Solid(customTint.Tint)
+            : Color.FromArgb(0x30, 0x80, 0x80, 0x80);
+        _customTintButton = CreateAccentSwatchButton(
+            paletteColor,
+            hasCustom ? "自定义颜色（点击修改）" : "自定义颜色",
+            selected: hasCustom,
+            glyph: "\uE790",
+            onClick: () => _ = PickCustomTintAsync());
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_customTintButton, "底色 自定义颜色");
+        TintSwatchPanel.Children.Add(_customTintButton);
     }
 
     /// <summary>调色盘：选一个任意颜色作为底色，选完立刻生效。</summary>
@@ -827,16 +808,7 @@ public sealed partial class SettingsWindow : Window
             picker.Color = current.Tint;
         }
 
-        var dialog = new ContentDialog
-        {
-            Title = "自定义底色",
-            Content = picker,
-            PrimaryButtonText = "使用这个颜色",
-            SecondaryButtonText = "恢复预设",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = Root.XamlRoot,
-        };
+        var dialog = CreateDialog("自定义底色", picker, "使用这个颜色", closeText: "取消", secondaryText: "恢复预设");
 
         var result = await dialog.ShowAsync();
         if (result == ContentDialogResult.Primary)
@@ -855,8 +827,168 @@ public sealed partial class SettingsWindow : Window
 
         _settings.Save();
         BuildTintSwatches();
+        BuildAccentSwatches();
         ApplyWindowMaterial();
         _settingsChanged();
+    }
+
+    private static readonly (string Name, string Hex)[] AccentPresets =
+    {
+        ("钴蓝", "#4D8FE3"),
+        ("紫罗兰", "#8B6CE8"),
+        ("青绿", "#2AA8A8"),
+        ("翠绿", "#3BA55D"),
+        ("琥珀", "#E88B3A"),
+        ("玫红", "#E35D8B"),
+    };
+
+    private void BuildAccentSwatches()
+    {
+        AccentSwatchPanel.Children.Clear();
+
+        var currentHex = (_settings.Current.CustomAccentColor ?? string.Empty).Trim();
+        var isSystem = currentHex.Length == 0;
+        var matchedPreset = false;
+
+        var systemAccent = new Windows.UI.ViewManagement.UISettings()
+            .GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+
+        // 第一个：跟随系统主题色。
+        AccentSwatchPanel.Children.Add(CreateAccentSwatchButton(
+            systemAccent,
+            "跟随系统主题色",
+            selected: isSystem,
+            glyph: "\uE770",
+            onClick: () => ApplyCustomAccent(string.Empty)));
+
+        foreach (var (name, hex) in AccentPresets)
+        {
+            var isSelected = !isSystem && string.Equals(currentHex, hex, StringComparison.OrdinalIgnoreCase);
+            if (isSelected)
+            {
+                matchedPreset = true;
+            }
+
+            if (!App.TryParseHexColor(hex, out var presetColor))
+            {
+                continue;
+            }
+
+            var capturedHex = hex;
+            AccentSwatchPanel.Children.Add(CreateAccentSwatchButton(
+                presetColor,
+                name,
+                selected: isSelected,
+                glyph: null,
+                onClick: () => ApplyCustomAccent(capturedHex)));
+        }
+
+        // 最后一个：自定义调色盘。
+        Color customColor = default;
+        var hasArbitraryCustom = !isSystem && !matchedPreset && App.TryParseHexColor(currentHex, out customColor);
+        var paletteColor = hasArbitraryCustom
+            ? customColor
+            : Color.FromArgb(0x30, 0x80, 0x80, 0x80);
+        AccentSwatchPanel.Children.Add(CreateAccentSwatchButton(
+            paletteColor,
+            "自定义主题色…",
+            selected: hasArbitraryCustom,
+            glyph: "\uE790",
+            onClick: () => _ = PickCustomAccentAsync()));
+    }
+
+    private Button CreateAccentSwatchButton(
+        Color dotColor,
+        string tooltip,
+        bool selected,
+        string? glyph,
+        Action onClick)
+    {
+        var dot = new Grid
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(13),
+            Background = new SolidColorBrush(dotColor),
+        };
+        dot.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(13),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0x80, 0x80, 0x80)),
+        });
+
+        if (glyph is not null)
+        {
+            dot.Children.Add(new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 12,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
+        var button = new Button
+        {
+            Width = 38,
+            Height = 38,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            Background = selected
+                ? (Brush)Application.Current.Resources["SegmentSelectedBrush"]
+                : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(19),
+            Content = dot,
+        };
+        ToolTipService.SetToolTip(button, tooltip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tooltip);
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private void ApplyCustomAccent(string hex)
+    {
+        _settings.Current.CustomAccentColor = hex;
+        _settings.Save();
+        App.ApplyAccentColor(hex);
+        BuildAccentSwatches();
+        _settingsChanged();
+    }
+
+    private async Task PickCustomAccentAsync()
+    {
+        var picker = new ColorPicker
+        {
+            IsAlphaEnabled = false,
+            IsColorChannelTextInputVisible = true,
+            IsHexInputVisible = true,
+            ColorSpectrumShape = ColorSpectrumShape.Box,
+        };
+
+        if (App.TryParseHexColor(_settings.Current.CustomAccentColor, out var current))
+        {
+            picker.Color = current;
+        }
+        else if (Application.Current.Resources["AccentBrush"] is SolidColorBrush brush)
+        {
+            picker.Color = brush.Color;
+        }
+
+        var dialog = CreateDialog("自定义主题色", picker, "使用这个颜色", closeText: "取消", secondaryText: "跟随系统");
+        var result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.Primary)
+        {
+            var c = picker.Color;
+            ApplyCustomAccent($"#{c.R:X2}{c.G:X2}{c.B:X2}");
+        }
+        else if (result == ContentDialogResult.Secondary)
+        {
+            ApplyCustomAccent(string.Empty);
+        }
     }
 
     private static Color Solid(Windows.UI.Color color) =>
@@ -874,13 +1006,7 @@ public sealed partial class SettingsWindow : Window
         _settings.Current.CustomTintColor = string.Empty;
         _settings.Save();
 
-        var accent = (Brush)Application.Current.Resources["SegmentSelectedBrush"];
-        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        for (var i = 0; i < _tintSwatches.Count; i++)
-        {
-            _tintSwatches[i].Background = i == index ? accent : transparent;
-        }
-
+        BuildTintSwatches();
         ApplyWindowMaterial();
         _settingsChanged();
     }
@@ -1274,6 +1400,33 @@ public sealed partial class SettingsWindow : Window
         _settingsChanged();
     }
 
+    private void DeleteModeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        _settings.Current.ConfirmBeforeDelete = DeleteModeBox.SelectedIndex == 1;
+        UndoToastSecondsRow.Visibility = _settings.Current.ConfirmBeforeDelete
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        _settings.Save();
+        _settingsChanged();
+    }
+
+    private void UndoToastSecondsBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (!_ready || double.IsNaN(args.NewValue))
+        {
+            return;
+        }
+
+        _settings.Current.UndoToastSeconds = Math.Clamp((int)Math.Round(args.NewValue), 2, 30);
+        _settings.Save();
+        _settingsChanged();
+    }
+
     private void BuildTagNameEditors()
     {
         var names = _settings.Current.TagNames ??= new List<string>();
@@ -1344,19 +1497,6 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private async void ExportButton_Click(object sender, RoutedEventArgs e)
-    {
-        await _exportRequested();
-    }
-
-    private async void ImportButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_importRequested is not null)
-        {
-            await _importRequested();
-        }
-    }
-
     private void OpenFolderButton_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -1370,8 +1510,33 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
+    /// <summary>设置页里的弹框统一走这里：主题、配色、亚克力底一次配好，别每处各写一份。</summary>
+    private ContentDialog CreateDialog(
+        string title,
+        object content,
+        string primaryText = "",
+        string closeText = "关闭",
+        string secondaryText = "")
     {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = title,
+            Content = content,
+            PrimaryButtonText = primaryText,
+            CloseButtonText = closeText,
+            DefaultButton = primaryText.Length > 0 ? ContentDialogButton.Primary : ContentDialogButton.Close,
+        };
+
+        if (secondaryText.Length > 0)
+        {
+            dialog.SecondaryButtonText = secondaryText;
+        }
+
+        return DialogTheme.Apply(dialog, Root, (ThemeMode)_settings.Current.ThemeMode, _settings.Current.WindowTintMode);
+    }
+
+    private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)    {
         CheckUpdateButton.IsEnabled = false;
         UpdateStatusText.Text = "正在检查…";
         try
@@ -1406,19 +1571,15 @@ public sealed partial class SettingsWindow : Window
     /// </summary>
     private async Task OfferUpdateAsync(string version, string? pageUrl)
     {
-        var dialog = new ContentDialog
-        {
-            Title = $"发现新版本 {version}",
-            Content = new TextBlock
+        var dialog = CreateDialog(
+            $"发现新版本 {version}",
+            new TextBlock
             {
                 Text = "现在下载并安装吗？安装过程中应用会自动关闭，完成后自动重新打开。",
                 TextWrapping = TextWrapping.Wrap,
             },
-            PrimaryButtonText = "立即更新",
-            CloseButtonText = "稍后",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = Root.XamlRoot,
-        };
+            "立即更新",
+            closeText: "稍后");
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
@@ -1453,6 +1614,18 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
+        UpdateStatusText.Text = "下载完成，正在校验…";
+        var fileName = installed
+            ? UpdateService.SetupFileName(version)
+            : UpdateService.PortableFileName(version);
+        var (verified, verifyMessage) = await UpdateService.VerifyDownloadAsync(payload, version, fileName);
+        if (!verified)
+        {
+            UpdateStatusText.Text = verifyMessage;
+            CheckUpdateButton.IsEnabled = true;
+            return;
+        }
+
         UpdateStatusText.Text = "下载完成，正在更新…应用即将重启。";
         _settings.Current.PendingUpdateVersion = string.Empty;
         _settings.Save();
@@ -1474,13 +1647,15 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
-        // 先把应用退干净，安装程序才能覆盖 exe；安装完由 /RESTARTAPPLICATIONS 自动拉起。
-        _settingsChangedForExit?.Invoke();
+        // 安装程序会自己等我们退出，所以先把它拉起来，确认起来了再退出。
         if (!UpdateInstaller.TryLaunchInstaller(payload))
         {
             UpdateStatusText.Text = "无法启动安装程序，请到 GitHub 下载页手动更新。";
             CheckUpdateButton.IsEnabled = true;
+            return;
         }
+
+        _settingsChangedForExit?.Invoke();
     }
 
     private static readonly int[] RefreshOptions = { 0, 5, 15, 30, 60 };
@@ -1528,11 +1703,61 @@ public sealed partial class SettingsWindow : Window
         _placeReady = false;
         CalendarOpenOnStartupToggle.IsOn = _settings.Current.CalendarOpenOnStartup;
         CalendarScrollMonthHintBox.SelectedIndex = Math.Clamp(_settings.Current.CalendarScrollMonthHintMode, 0, 2);
+        CalendarFirstDayBox.SelectedIndex = _settings.Current.CalendarFirstDayOfWeek == (int)DayOfWeek.Sunday ? 0 : 1;
+        LoadDefaultCalendarChoices();
         PlaceSourceBox.SelectedIndex = Math.Clamp(_settings.Current.PlaceSearchProvider, 0, 3);
         PlaceAmapKeyBox.Text = _settings.Current.PlaceSearchAmapKey;
         UpdatePlaceSourceVisibility();
         PlaceTestResult.Text = string.Empty;
         _placeReady = true;
+    }
+
+    private void CalendarFirstDay_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_placeReady)
+        {
+            return;
+        }
+
+        _settings.Current.CalendarFirstDayOfWeek = CalendarFirstDayBox.SelectedIndex == 0
+            ? (int)DayOfWeek.Sunday
+            : (int)DayOfWeek.Monday;
+        _settings.Save();
+        _settingsChanged();
+    }
+
+    private List<CalendarSource> _defaultCalendarChoices = new();
+
+    /// <summary>填充「默认日历」下拉：只列可见日历；无来源时放一项「不使用」。</summary>
+    private void LoadDefaultCalendarChoices()
+    {
+        DefaultCalendarBox.Items.Clear();
+        _defaultCalendarChoices = _calendarSync?.Repository.GetSources()
+            .Where(s => s.IsVisible)
+            .ToList() ?? new List<CalendarSource>();
+
+        foreach (var source in _defaultCalendarChoices)
+        {
+            DefaultCalendarBox.Items.Add(source.DisplayName);
+        }
+
+        var saved = _settings.Current.DefaultCalendarHref;
+        var index = _defaultCalendarChoices.FindIndex(s =>
+            string.Equals(s.Href, saved, StringComparison.OrdinalIgnoreCase));
+        DefaultCalendarBox.SelectedIndex = index >= 0 ? index : (_defaultCalendarChoices.Count > 0 ? 0 : -1);
+    }
+
+    private void DefaultCalendar_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_placeReady)
+        {
+            return;
+        }
+
+        var index = DefaultCalendarBox.SelectedIndex;
+        _settings.Current.DefaultCalendarHref =
+            index >= 0 && index < _defaultCalendarChoices.Count ? _defaultCalendarChoices[index].Href : string.Empty;
+        _settings.Save();
     }
 
     private void CalendarOpenOnStartup_Toggled(object sender, RoutedEventArgs e)
@@ -1885,15 +2110,7 @@ public sealed partial class SettingsWindow : Window
             PlaceholderText = "日历名称，例如 工作",
             MinWidth = 240,
         };
-        var dialog = new ContentDialog
-        {
-            Title = "新建本地日历",
-            Content = box,
-            PrimaryButtonText = "创建",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = Root.XamlRoot,
-        };
+        var dialog = CreateDialog("新建本地日历", box, "创建", closeText: "取消");
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
@@ -1923,15 +2140,7 @@ public sealed partial class SettingsWindow : Window
         }
 
         var box = new TextBox { Text = source.DisplayName, MinWidth = 240 };
-        var dialog = new ContentDialog
-        {
-            Title = "重命名日历",
-            Content = box,
-            PrimaryButtonText = "保存",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = Root.XamlRoot,
-        };
+        var dialog = CreateDialog("重命名日历", box, "保存", closeText: "取消");
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
@@ -1961,17 +2170,13 @@ public sealed partial class SettingsWindow : Window
         }
 
         var local = CalendarRepository.IsLocalHref(source.Href);
-        var dialog = new ContentDialog
-        {
-            Title = local ? "删除本地日历" : "从本机移除日历",
-            Content = local
+        var dialog = CreateDialog(
+            local ? "删除本地日历" : "从本机移除日历",
+            local
                 ? $"「{source.DisplayName}」以及里面的日程都会从本机删除，无法恢复。"
                 : $"「{source.DisplayName}」只会从本机移除，iCloud 上的日历和日程不受影响。",
-            PrimaryButtonText = local ? "删除" : "移除",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = Root.XamlRoot,
-        };
+            local ? "删除" : "移除",
+            closeText: "取消");
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {

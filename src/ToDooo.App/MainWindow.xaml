@@ -763,13 +763,12 @@
                         </ListView.ItemTemplate>
                     </ListView>
 
-                    <!--  空状态  -->
+                    <!--  空状态：真的没待办 / 搜不到 / 筛不出来，分别给对应的出口  -->
                     <StackPanel
                         Margin="0,-24,0,0"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         Spacing="6"
-                        IsHitTestVisible="False"
                         Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.IsEmpty), Mode=OneWay}">
                         <FontIcon
                             Glyph="&#xE73E;"
@@ -791,6 +790,14 @@
                             TextWrapping="Wrap"
                             HorizontalAlignment="Center"
                             Foreground="{ThemeResource TextMutedBrush}" />
+                        <Button
+                            x:Name="EmptyActionButton"
+                            Margin="0,4,0,0"
+                            HorizontalAlignment="Center"
+                            AutomationProperties.Name="空列表操作"
+                            Click="EmptyAction_Click"
+                            Content="{x:Bind ViewModel.EmptyActionText, Mode=OneWay}"
+                            Style="{StaticResource LinkButtonStyle}" />
                     </StackPanel>
                 </Grid>
 
@@ -884,11 +891,13 @@
             </Grid>
         </Border>
 
-        <!--  删除/清空后的撤销条堆栈，最多同时显示 3 条，各自独立 6 秒倒计时  -->
+        <!--  删除/清空后的撤销条堆栈，底部居中一小条；最多同时显示 3 条，各自独立 6 秒倒计时  -->
         <StackPanel
             x:Name="UndoStack"
             Grid.RowSpan="7"
+            MaxWidth="380"
             Margin="12,0,12,10"
+            HorizontalAlignment="Center"
             VerticalAlignment="Bottom"
             Spacing="6" />
 

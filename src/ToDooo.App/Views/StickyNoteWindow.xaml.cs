@@ -329,10 +329,12 @@ public sealed partial class StickyNoteWindow : Window
         }
 
         _dirty = false;
-        _store.SaveContent(_note);
+
+        // 写盘成功才说「已保存」：之前是无条件报成功，磁盘满时会骗用户。
+        var saved = _store.SaveContent(_note);
         if (!_closing)
         {
-            ShowStatus("已保存");
+            ShowStatus(saved ? "已保存" : "保存失败");
         }
     }
 

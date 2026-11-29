@@ -11,13 +11,13 @@ public static class CalendarMonthWindow
     /// <summary>重建网格时默认铺多少周。</summary>
     public const int DefaultWeeks = 18;
 
-    /// <summary>目标月 1 号所在周的周一。</summary>
-    public static DateTime WeekStart(DateTime date) =>
-        date.Date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+    /// <summary>目标日期所在周的第一天（默认周一，可按设置改为周日等任意星期）。</summary>
+    public static DateTime WeekStart(DateTime date, DayOfWeek firstDayOfWeek = DayOfWeek.Monday) =>
+        date.Date.AddDays(-(((int)date.DayOfWeek - (int)firstDayOfWeek + 7) % 7));
 
     /// <summary>网格起点：目标月 1 号所在周再往前 6 周（留出上滚缓冲）。</summary>
-    public static DateTime GridStartFor(DateTime month) =>
-        WeekStart(new DateTime(month.Year, month.Month, 1)).AddDays(-42);
+    public static DateTime GridStartFor(DateTime month, DayOfWeek firstDayOfWeek = DayOfWeek.Monday) =>
+        WeekStart(new DateTime(month.Year, month.Month, 1), firstDayOfWeek).AddDays(-42);
 
     /// <summary>
     /// 需要从缓存读取的事件日期范围，两头各留一周余量。
@@ -25,10 +25,11 @@ public static class CalendarMonthWindow
     /// 跳月时网格会围绕 <paramref name="pendingJump"/> 重建，此时旧网格的起点也要一并覆盖。
     /// </summary>
     public static (DateTime From, DateTime To) For(
-        DateTime gridStart, int loadedWeeks, DateTime visibleMonth, DateTime? pendingJump)
+        DateTime gridStart, int loadedWeeks, DateTime visibleMonth, DateTime? pendingJump,
+        DayOfWeek firstDayOfWeek = DayOfWeek.Monday)
     {
         var anchor = pendingJump ?? visibleMonth;
-        var anchorStart = GridStartFor(anchor);
+        var anchorStart = GridStartFor(anchor, firstDayOfWeek);
         var anchorEnd = anchorStart.AddDays(DefaultWeeks * 7);
 
         if (loadedWeeks <= 0)

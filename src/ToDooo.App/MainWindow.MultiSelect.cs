@@ -195,11 +195,29 @@ public sealed partial class MainWindow
         }
     }
 
-    private void BatchDelete_Click(object sender, RoutedEventArgs e)
+    private async void BatchDelete_Click(object sender, RoutedEventArgs e)
     {
         var targets = GetSelectedTodos();
         if (targets.Count == 0)
         {
+            return;
+        }
+
+        if (_settings.Current.ConfirmBeforeDelete)
+        {
+            var dialog = CreateCardDialog("删除待办", $"确定删除选中的 {targets.Count} 条待办吗？", "删除");
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            foreach (var item in targets)
+            {
+                ViewModel.Delete(item);
+            }
+
+            ClearMultiSelection();
+            UpdateFilterVisuals();
             return;
         }
 
@@ -210,6 +228,7 @@ public sealed partial class MainWindow
 
         ClearMultiSelection();
         UpdateFilterVisuals();
+        ShowUndo($"已删除 {targets.Count} 条待办", targets);
     }
 
     private void BatchClear_Click(object sender, RoutedEventArgs e) => ClearMultiSelection();

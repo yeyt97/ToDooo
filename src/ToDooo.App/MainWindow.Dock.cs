@@ -526,6 +526,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
+
     private void Undock()
     {
         if (_dockEdge == EdgeDock.None)

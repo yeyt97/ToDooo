@@ -192,201 +192,68 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private List<TodoItem>? _undoItems;
-    private List<MainViewModel.OverdueSnapshot>? _undoPostpone;
+
     private bool _undoConfirmPending;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _undoTimer;
 
-    private sealed class UndoToastEntry
-    {
-        public required Border Card { get; init; }
-        public ProgressRing? Ring { get; init; }
-        public TextBlock? Countdown { get; init; }
-        public required DateTime DeadlineUtc { get; init; }
-        public required double TotalSeconds { get; init; }
-        public Action? OnUndo { get; init; }
-    }
+    /// <summary>窗内提示条（含撤销）。主窗、日历窗共用同一份实现。</summary>
+    private ToDooo.Controls.UndoToastHost? _undoHost;
 
-    private const int MaxUndoStack = 3;
-    private readonly List<UndoToastEntry> _undoEntries = new();
-    private bool _undoTimerWired;
+    private ToDooo.Controls.UndoToastHost UndoHost =>
+        _undoHost ??= new ToDooo.Controls.UndoToastHost(UndoStack, DispatcherQueue);
+
+    /// <summary>最近一条仍有效的撤销动作，Ctrl+Z 与底部「撤销」都用它。</summary>
+    private Action? _lastUndoAction => _undoHost?.LastUndo;
+
+    private int UndoSeconds() => Math.Clamp(_settings.Current.UndoToastSeconds, 2, 30);
 
     private void ShowUndo(string message, List<TodoItem> items) =>
-        PushUndoToast(message, () =>
+        UndoHost.Show(message, () =>
         {
             ViewModel.Restore(items);
             UpdateFilterVisuals();
             UpdateTagVisuals();
-        }, seconds: 6);
+        }, seconds: UndoSeconds());
 
     private void ShowUndoPostpone(string message, List<MainViewModel.OverdueSnapshot> snapshot) =>
-        PushUndoToast(message, () =>
+        UndoHost.Show(message, () =>
         {
             ViewModel.RestoreDueDates(snapshot);
             UpdateFilterVisuals();
-        }, seconds: 6);
+        }, seconds: UndoSeconds());
 
     private void ShowUndoConfirm(string description) =>
-        PushUndoToast($"是否撤销「{description}」？", ExecuteTopQuickUndo, seconds: 5);
+        UndoHost.Show($"是否撤销「{description}」？", ExecuteTopQuickUndo, seconds: UndoSeconds());
 
-    private void ShowToast(string message) =>
-        PushUndoToast(message, onUndo: null, seconds: 2);
+    /// <summary>在日历里改期之后给一次撤销：拖错一格是常有的事。</summary>
+    private void ShowUndoReschedule(TodoItem item, DateTime previousDue) =>
+        UndoHost.Show($"已改到 {item.DueAt:M月d日 HH:mm}", () =>
+        {
+            ViewModel.ScheduleAt(item, previousDue);
+            UpdateFilterVisuals();
+            UpdateTagVisuals();
+        }, seconds: UndoSeconds());
 
-    private void PushUndoToast(string message, Action? onUndo, int seconds)
+    private void ShowToast(string message) => UndoHost.Show(message, onUndo: null, seconds: 2);
+
+    /// <summary>失败提示：比普通提示多留一会儿，够人读完再消失。</summary>
+    private void ShowAlert(string message) => UndoHost.Show(message, onUndo: null, seconds: 5);
+
+    private void HideUndo() => _undoHost?.Hide();
+
+    /// <summary>
+    /// 撤销最近一次「提示条上的动作」。先把提示条收掉再执行：
+    /// 留着它，用户再点一次就会撤第二遍（删除撤销两次 = 恢复出两条重复的）。
+    /// </summary>
+    private bool RunLastUndo()
     {
-        var showAction = onUndo is not null;
-        var total = Math.Max(1, seconds);
-
-        var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        ProgressRing? ring = null;
-        TextBlock? countdown = null;
-        if (showAction)
+        if (_lastUndoAction is not { } undo)
         {
-            ring = new ProgressRing
-            {
-                Width = 22,
-                Height = 22,
-                Foreground = (Brush)Application.Current.Resources["AccentBrush"],
-                IsIndeterminate = false,
-                Minimum = 0,
-                Maximum = 100,
-                Value = 100,
-            };
-            countdown = new TextBlock
-            {
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                FontSize = 10,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = (Brush)Application.Current.Resources["TextSecondaryBrush"],
-                Text = seconds.ToString(),
-            };
-            var host = new Grid { Width = 22, Height = 22, VerticalAlignment = VerticalAlignment.Center };
-            host.Children.Add(ring);
-            host.Children.Add(countdown);
-            Grid.SetColumn(host, 0);
-            grid.Children.Add(host);
+            return false;
         }
 
-        var text = new TextBlock
-        {
-            Text = message,
-            VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 12,
-            Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"],
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        };
-        Grid.SetColumn(text, 1);
-        grid.Children.Add(text);
-
-        var card = new Border
-        {
-            Padding = new Thickness(10, 7, 10, 7),
-            Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorSecondaryBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["LayerStrokeBrush"],
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Child = grid,
-        };
-
-        var entry = new UndoToastEntry
-        {
-            Card = card,
-            Ring = ring,
-            Countdown = countdown,
-            DeadlineUtc = DateTime.UtcNow.AddSeconds(total),
-            TotalSeconds = total,
-            OnUndo = onUndo,
-        };
-
-        if (showAction)
-        {
-            var button = new Button
-            {
-                Content = "撤销",
-                Style = (Style)Application.Current.Resources["LinkButtonStyle"],
-            };
-            button.Click += (_, _) =>
-            {
-                RemoveUndoEntry(entry);
-                entry.OnUndo?.Invoke();
-            };
-            Grid.SetColumn(button, 2);
-            grid.Children.Add(button);
-        }
-
-        // 最多堆积 3 条：超出时顶掉最早的一条。
-        while (_undoEntries.Count >= MaxUndoStack)
-        {
-            RemoveUndoEntry(_undoEntries[0]);
-        }
-
-        _undoEntries.Add(entry);
-        UndoStack.Children.Add(card);
-
-        if (_undoTimer is null)
-        {
-            _undoTimer = _dispatcher.CreateTimer();
-            _undoTimer.Interval = TimeSpan.FromMilliseconds(50);
-            _undoTimer.IsRepeating = true;
-        }
-
-        if (!_undoTimerWired)
-        {
-            _undoTimer.Tick += UndoTimer_Tick;
-            _undoTimerWired = true;
-        }
-
-        if (!_undoTimer.IsRunning)
-        {
-            _undoTimer.Start();
-        }
-    }
-
-    private void RemoveUndoEntry(UndoToastEntry entry)
-    {
-        _undoEntries.Remove(entry);
-        UndoStack.Children.Remove(entry.Card);
-        if (_undoEntries.Count == 0)
-        {
-            _undoTimer?.Stop();
-        }
-    }
-
-    private void UndoTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
-    {
-        var now = DateTime.UtcNow;
-        for (var i = _undoEntries.Count - 1; i >= 0; i--)
-        {
-            var entry = _undoEntries[i];
-            var remaining = (entry.DeadlineUtc - now).TotalSeconds;
-            if (remaining <= 0)
-            {
-                RemoveUndoEntry(entry);
-                continue;
-            }
-
-            if (entry.Ring is not null)
-            {
-                entry.Ring.Value = Math.Clamp(remaining / entry.TotalSeconds * 100, 0, 100);
-            }
-
-            if (entry.Countdown is not null)
-            {
-                entry.Countdown.Text = Math.Ceiling(remaining).ToString("0");
-            }
-        }
-    }
-
-    private void HideUndo()
-    {
-        _undoTimer?.Stop();
-        _undoEntries.Clear();
-        UndoStack.Children.Clear();
+        HideUndo();
+        undo();
+        return true;
     }
 
     /// <summary>启动后静默检查一次 GitHub Release，有新版本在主窗顶栏显示胶囊提示。</summary>
@@ -487,19 +354,23 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new ContentDialog
-        {
-            Title = $"发现新版本 {version}",
-            Content = new TextBlock
+        var dialog = Helpers.DialogTheme.Apply(
+            new ContentDialog
             {
-                Text = "现在下载并安装吗？安装过程中应用会自动关闭，完成后自动重新打开。",
-                TextWrapping = TextWrapping.Wrap,
+                Title = $"发现新版本 {version}",
+                Content = new TextBlock
+                {
+                    Text = "现在下载并安装吗？安装过程中应用会自动关闭，完成后自动重新打开。",
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                PrimaryButtonText = "立即更新",
+                CloseButtonText = "稍后",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = Root.XamlRoot,
             },
-            PrimaryButtonText = "立即更新",
-            CloseButtonText = "稍后",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = Root.XamlRoot,
-        };
+            Root,
+            (ThemeMode)_settings.Current.ThemeMode,
+            _settings.Current.WindowTintMode);
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
@@ -532,6 +403,20 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
+            // 装之前先核对：清单里的 SHA-256 对不上、或文件头根本不是安装包，就不往系统里塞。
+            UpdatePillText.Text = "校验中";
+            var fileName = installed
+                ? UpdateService.SetupFileName(version)
+                : UpdateService.PortableFileName(version);
+            var (verified, verifyMessage) = await UpdateService.VerifyDownloadAsync(payload, version, fileName);
+            if (!verified)
+            {
+                UpdatePillText.Text = "重试";
+                UpdatePillButton.IsEnabled = true;
+                ShowBalloon("更新已取消", verifyMessage);
+                return;
+            }
+
             UpdatePillText.Text = "安装中";
             _settings.Current.PendingUpdateVersion = string.Empty;
             _settings.Save();
@@ -552,12 +437,17 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            ExitApp();
+            // 顺序很重要：先把安装程序拉起来（它自己会等我们退出），确认起来了再退出。
+            // 反过来的话，拉起失败就只剩一个已经退出的应用，用户什么都没装上。
             if (!UpdateInstaller.TryLaunchInstaller(payload))
             {
                 UpdatePillText.Text = "重试";
                 UpdatePillButton.IsEnabled = true;
+                ShowBalloon("更新失败", "安装程序没能启动，请到发布页手动下载。");
+                return;
             }
+
+            ExitApp();
         }
         finally
         {
@@ -573,198 +463,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_undoItems is { Count: > 0 } items)
+        // 底部「撤销」按钮与 Ctrl+Z 走同一条路：先撤最近一次提示条上的动作，
+        // 没有再退回到标签/排序那类快速撤销。
+        if (!RunLastUndo() && _quickUndoStack.Count > 0)
         {
-            ViewModel.Restore(items);
-            UpdateFilterVisuals();
-            UpdateTagVisuals();
-        }
-        else if (_undoPostpone is { Count: > 0 } snapshot)
-        {
-            ViewModel.RestoreDueDates(snapshot);
-            UpdateFilterVisuals();
+            var (_, undo) = _quickUndoStack.Pop();
+            undo();
             UpdateTagVisuals();
         }
 
         HideUndo();
-    }
-
-    public async Task ExportDataAsync()
-    {
-        try
-        {
-            var picker = new Windows.Storage.Pickers.FileSavePicker
-            {
-                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
-                SuggestedFileName = $"ToDooo-{DateTime.Now:yyyyMMdd}",
-            };
-            picker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
-
-            var file = await picker.PickSaveFileAsync();
-            if (file is null)
-            {
-                return;
-            }
-
-            var items = ViewModel.AllItems.Select(item => new
-            {
-                item.Title,
-                item.Note,
-                item.IsDone,
-                item.IsImportant,
-                DueAt = item.DueAt?.ToString("yyyy-MM-dd'T'HH:mm:ss"),
-                Recurrence = item.Recurrence.ToString(),
-                item.TagIndex,
-                item.SortOrder,
-                CreatedAt = item.CreatedAt.ToString("yyyy-MM-dd'T'HH:mm:ss"),
-                CompletedAt = item.CompletedAt?.ToString("yyyy-MM-dd'T'HH:mm:ss"),
-                Subtasks = item.Subtasks.Select(subtask => new
-                {
-                    subtask.Title,
-                    subtask.Note,
-                    subtask.IsDone,
-                    DueAt = subtask.DueAt?.ToString("yyyy-MM-dd'T'HH:mm:ss"),
-                    subtask.SortOrder,
-                }),
-            });
-
-            var json = System.Text.Json.JsonSerializer.Serialize(
-                items, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-            await Windows.Storage.FileIO.WriteTextAsync(file, json);
-            ShowBalloon("已导出", file.Name);
-        }
-        catch
-        {
-            ShowBalloon("导出失败", "换个位置再试试");
-        }
-    }
-
-    private sealed class ImportedSubtaskDto
-    {
-        public string? Title { get; set; }
-
-        public string? Note { get; set; }
-
-        public bool IsDone { get; set; }
-
-        public string? DueAt { get; set; }
-
-        public double SortOrder { get; set; }
-    }
-
-    private sealed class ImportedTodoDto
-    {
-        public string? Title { get; set; }
-
-        public string? Note { get; set; }
-
-        public bool IsDone { get; set; }
-
-        public bool IsImportant { get; set; }
-
-        public string? DueAt { get; set; }
-
-        public string? Recurrence { get; set; }
-
-        public int TagIndex { get; set; } = -1;
-
-        public double SortOrder { get; set; }
-
-        public string? CreatedAt { get; set; }
-
-        public string? CompletedAt { get; set; }
-
-        public List<ImportedSubtaskDto>? Subtasks { get; set; }
-    }
-
-    public async Task ImportDataAsync()
-    {
-        try
-        {
-            var picker = new Windows.Storage.Pickers.FileOpenPicker
-            {
-                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
-            };
-            picker.FileTypeFilter.Add(".json");
-            var ownerHwnd = _settingsWindow is not null
-                ? WinRT.Interop.WindowNative.GetWindowHandle(_settingsWindow)
-                : _hwnd;
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, ownerHwnd);
-
-            var file = await picker.PickSingleFileAsync();
-            if (file is null)
-            {
-                return;
-            }
-
-            var json = await Windows.Storage.FileIO.ReadTextAsync(file);
-            var rawItems = System.Text.Json.JsonSerializer.Deserialize<List<ImportedTodoDto>>(
-                json,
-                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            if (rawItems is null || rawItems.Count == 0)
-            {
-                ShowBalloon("导入为空", "文件中没有可导入的待办");
-                return;
-            }
-
-            var imported = new List<TodoItem>(rawItems.Count);
-            foreach (var dto in rawItems)
-            {
-                var title = (dto.Title ?? string.Empty).Trim();
-                if (title.Length == 0)
-                {
-                    continue;
-                }
-
-                _ = Enum.TryParse<TodoRecurrence>(dto.Recurrence, ignoreCase: true, out var recurrence);
-                var todo = new TodoItem
-                {
-                    Title = title,
-                    Note = (dto.Note ?? string.Empty).Trim(),
-                    IsDone = dto.IsDone,
-                    IsImportant = dto.IsImportant,
-                    DueAt = DateTime.TryParse(dto.DueAt, out var due) ? due : null,
-                    Recurrence = recurrence,
-                    TagIndex = dto.TagIndex >= -1 && dto.TagIndex < MainViewModel.TagColors.Length ? dto.TagIndex : -1,
-                    SortOrder = dto.SortOrder,
-                    CreatedAt = DateTime.TryParse(dto.CreatedAt, out var created) ? created : DateTime.Now,
-                    CompletedAt = DateTime.TryParse(dto.CompletedAt, out var completed) ? completed : null,
-                };
-
-                if (dto.Subtasks is { Count: > 0 })
-                {
-                    foreach (var subDto in dto.Subtasks)
-                    {
-                        var subTitle = (subDto.Title ?? string.Empty).Trim();
-                        if (subTitle.Length == 0)
-                        {
-                            continue;
-                        }
-
-                        todo.Subtasks.Add(new SubtaskItem
-                        {
-                            Title = subTitle,
-                            Note = (subDto.Note ?? string.Empty).Trim(),
-                            IsDone = subDto.IsDone,
-                            DueAt = DateTime.TryParse(subDto.DueAt, out var subDue) ? subDue : null,
-                            SortOrder = subDto.SortOrder,
-                        });
-                    }
-                }
-
-                imported.Add(todo);
-            }
-
-            var count = ViewModel.ImportItems(imported);
-            UpdateFilterVisuals();
-            UpdateTagVisuals();
-            ShowBalloon("已导入", $"共导入 {count} 条待办");
-        }
-        catch
-        {
-            ShowBalloon("导入失败", "请确认 JSON 文件格式正确");
-        }
     }
 
     private void SnoozeReminder(long id)
@@ -776,7 +484,7 @@ public sealed partial class MainWindow : Window
         }
 
         ViewModel.Snooze(item, 10);
-        ShowBalloon("已推迟", $"{item.Title}：10 分钟后再提醒");
+        ShowToast($"{item.Title}：10 分钟后再提醒");
     }
 
     private void CompleteFromNotification(long id)

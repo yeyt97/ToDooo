@@ -312,12 +312,6 @@
                             AutomationProperties.Name="链接"
                             CornerRadius="6"
                             PlaceholderText="URL（可选）" />
-                        <TextBox
-                            x:Name="CategoryBox"
-                            Padding="10,8"
-                            AutomationProperties.Name="分类"
-                            CornerRadius="6"
-                            PlaceholderText="分类，多个用逗号分隔（可选）" />
                     </StackPanel>
                 </Border>
             </StackPanel>

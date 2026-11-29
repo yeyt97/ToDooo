@@ -62,6 +62,8 @@ public sealed partial class MainWindow : Window
 
         TagPanel.Visibility = Visibility.Collapsed;
         SearchBar.Visibility = Visibility.Visible;
+        // 搜索框展开时搜索按钮变灰禁用，收起后恢复。
+        SearchButton.IsEnabled = false;
         SearchBox.Focus(FocusState.Programmatic);
     }
 
@@ -96,17 +98,43 @@ public sealed partial class MainWindow : Window
     private void CloseSearchBar()
     {
         SearchBox.Text = string.Empty;
-        ViewModel.SetSearch(string.Empty);
+        // 把还在排队的输入立刻作废，否则防抖会在 130ms 后拿旧关键词再筛一次。
+        FlushPendingSearch();
         SearchBar.Visibility = Visibility.Collapsed;
+        SearchButton.IsEnabled = true;
         TagPanel.Visibility = Visibility.Visible;
     }
 
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _searchDebounce;
+
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        ViewModel.SetSearch(SearchBox.Text);
         ClearSearchButton.Visibility = SearchBox.Text.Length > 0
             ? Visibility.Visible
             : Visibility.Collapsed;
+
+        // 逐字过滤会让列表每敲一个键就重建一次；停下来 130ms 再算，
+        // 打字过程里几乎不再触发整表重排。
+        _searchDebounce ??= DispatcherQueue.CreateTimer();
+        _searchDebounce.Stop();
+        _searchDebounce.Interval = TimeSpan.FromMilliseconds(130);
+        _searchDebounce.IsRepeating = false;
+        _searchDebounce.Tick -= SearchDebounce_Tick;
+        _searchDebounce.Tick += SearchDebounce_Tick;
+        _searchDebounce.Start();
+    }
+
+    private void SearchDebounce_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        ViewModel.SetSearch(SearchBox.Text);
+    }
+
+    /// <summary>收起搜索条时立刻同步一次，别让防抖里的旧关键词残留。</summary>
+    private void FlushPendingSearch()
+    {
+        _searchDebounce?.Stop();
+        ViewModel.SetSearch(SearchBox.Text);
     }
 
     private void ClearSearch_Click(object sender, RoutedEventArgs e) => CloseSearchBar();
@@ -390,6 +418,27 @@ public sealed partial class MainWindow : Window
     {
         ToggleSubtasksIconButton.Foreground = (Brush)Application.Current.Resources[
             ViewModel.AreAllVisibleSubtasksExpanded ? "AccentBrush" : "TextSecondaryBrush"];
+    }
+
+    /// <summary>空列表上的那个按钮：按「为什么空」决定做什么，而不是永远把人推到新建。</summary>
+    private void EmptyAction_Click(object sender, RoutedEventArgs e)
+    {
+        switch (ViewModel.EmptyState)
+        {
+            case MainViewModel.EmptyReason.Search:
+                CloseSearchBar();
+                break;
+
+            case MainViewModel.EmptyReason.Filter:
+                ViewModel.ClearFilters();
+                UpdateFilterVisuals();
+                UpdateTagVisuals();
+                break;
+
+            default:
+                FocusAddBox();
+                break;
+        }
     }
 
     private void UpdateFilterVisuals()

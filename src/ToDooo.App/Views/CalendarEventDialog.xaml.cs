@@ -88,7 +88,11 @@ public sealed partial class CalendarEventDialog : Window
         SaveButton.Content = BuildCreateButtonContent(editing is null ? "创建" : "保存");
 
         BuildRepeatOptions();
-        FillCalendars(editing?.CalendarHref ?? initialCalendarHref);
+        // 新建日程时优先用设置里指定的默认日历；编辑时始终跟随日程原本所属日历。
+        var preferredCalendarHref = editing?.CalendarHref
+            ?? initialCalendarHref
+            ?? (settings.Current.DefaultCalendarHref is { Length: > 0 } def ? def : null);
+        FillCalendars(preferredCalendarHref);
 
         var start = initialDate.Date.AddHours(9);
         StartDate.Date = new DateTimeOffset(start.Date);
@@ -174,6 +178,9 @@ public sealed partial class CalendarEventDialog : Window
 
     public void ShowOver(AppWindow? owner, bool topmost = false)
     {
+        // 认 owner 当拥有窗口：从日历拖放弹出来时，日历重新激活也盖不住它。
+        ToDooo.Helpers.WindowOwnership.Attach(_hwnd, owner);
+
         MoveCenterOver(owner);
         ApplyLogicalSize(DpiScale.ForOwner(owner, _hwnd));
         MoveCenterOver(owner);
@@ -237,7 +244,6 @@ public sealed partial class CalendarEventDialog : Window
         NoteBox.Text = editing.Notes;
         SetLocationTextSilently(editing.Location);
         UrlBox.Text = editing.Url;
-        CategoryBox.Text = editing.Categories;
         PriorityBox.SelectedIndex = editing.Priority switch
         {
             >= 1 and <= 4 => 1,
@@ -318,6 +324,14 @@ public sealed partial class CalendarEventDialog : Window
                     rect.Top + ((rect.Bottom - rect.Top) - size.Height) / 2);
                 placed = true;
             }
+        }
+        else if (NativeMethods.GetCursorPos(out var cursor))
+        {
+            // 没有宿主窗口时贴着光标出现，别动不动甩到屏幕正中。
+            point = new PointInt32(
+                cursor.X - (size.Width / 2),
+                cursor.Y - 20);
+            placed = true;
         }
 
         var area = DisplayArea.GetFromPoint(point, DisplayAreaFallback.Nearest).WorkArea;
@@ -1020,7 +1034,8 @@ public sealed partial class CalendarEventDialog : Window
                 Location = location,
                 Notes = NoteBox.Text.Trim(),
                 Url = UrlBox.Text.Trim(),
-                Categories = CategoryBox.Text.Trim(),
+                // 分类（CATEGORIES）在苹果/iCloud 侧不支持，界面已移除；编辑时原样带回。
+                Categories = _editing?.Categories ?? string.Empty,
                 Busy = _editing?.IsBusy ?? true,
                 // iCloud / Apple 日历没有「公开/私密/机密」这套东西，界面上不再给选项；
                 // 编辑已有日程时原样带回去（缺省按 PUBLIC）。

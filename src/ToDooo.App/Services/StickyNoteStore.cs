@@ -18,6 +18,9 @@ public sealed class StickyNoteStore
 
     public event Action? NotesChanged;
 
+    /// <summary>正文或元数据没写进去时通知上层：便签正文丢了几乎无法找回，不能装作保存成功。</summary>
+    public static event Action? SaveFailed;
+
     public StickyNoteStore()
     {
         _notesDir = Path.Combine(AppPaths.Root, "notes");
@@ -48,25 +51,22 @@ public sealed class StickyNoteStore
         return note;
     }
 
-    public void SaveContent(StickyNote note)
+    /// <summary>保存正文 + 元数据；返回 false 表示正文没落盘。</summary>
+    public bool SaveContent(StickyNote note)
     {
         note.UpdatedAt = DateTimeOffset.Now;
-        WriteNoteFile(note);
+        var saved = WriteNoteFile(note);
         SaveMeta();
         NotesChanged?.Invoke();
+        return saved;
     }
 
     public void SaveMeta(bool notify = true)
     {
-        try
+        Directory.CreateDirectory(_notesDir);
+        if (!AtomicFile.WriteAllText(_metaPath, JsonSerializer.Serialize(_notes, JsonOptions)))
         {
-            Directory.CreateDirectory(_notesDir);
-            var json = JsonSerializer.Serialize(_notes, JsonOptions);
-            File.WriteAllText(_metaPath, json);
-        }
-        catch
-        {
-            // 写盘失败不影响前台编辑
+            SaveFailed?.Invoke();
         }
 
         if (notify)
@@ -104,14 +104,17 @@ public sealed class StickyNoteStore
     private void Load()
     {
         _notes.Clear();
+
+        // meta.json 坏了还有 .bak：退回一份总比「所有便签凭空消失」好。
+        var json = AtomicFile.ReadAllTextWithBackup(_metaPath);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return;
+        }
+
         try
         {
-            if (!File.Exists(_metaPath))
-            {
-                return;
-            }
-
-            var loaded = JsonSerializer.Deserialize<List<StickyNote>>(File.ReadAllText(_metaPath));
+            var loaded = JsonSerializer.Deserialize<List<StickyNote>>(json);
             if (loaded is null)
             {
                 return;
@@ -124,8 +127,8 @@ public sealed class StickyNoteStore
                     note.FileName = $"note-{note.Id}.md";
                 }
 
-                var path = Path.Combine(_notesDir, note.FileName);
-                note.Content = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
+                note.Content = AtomicFile.ReadAllTextWithBackup(
+                    Path.Combine(_notesDir, note.FileName)) ?? string.Empty;
                 _notes.Add(note);
             }
 
@@ -137,17 +140,24 @@ public sealed class StickyNoteStore
         }
     }
 
-    private void WriteNoteFile(StickyNote note)
+    /// <summary>正文写盘；返回 false 表示没写成功（上层会把状态栏改成「保存失败」）。</summary>
+    public bool WriteNoteFile(StickyNote note)
     {
         try
         {
             Directory.CreateDirectory(_notesDir);
             var path = Path.Combine(_notesDir, note.FileName);
-            File.WriteAllText(path, note.Content ?? string.Empty);
+            if (AtomicFile.WriteAllText(path, note.Content ?? string.Empty))
+            {
+                return true;
+            }
         }
         catch
         {
-            // 忽略临时 IO 错误
+            // 落到下面的失败回调
         }
+
+        SaveFailed?.Invoke();
+        return false;
     }
 }

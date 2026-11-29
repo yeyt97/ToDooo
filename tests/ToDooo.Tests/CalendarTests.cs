@@ -320,6 +320,45 @@ public class RecurrenceExpanderTests
         Assert.Single(RecurrenceExpander.Expand(master, new DateTime(2026, 11, 1), new DateTime(2026, 12, 1)));
         Assert.Empty(RecurrenceExpander.Expand(master, new DateTime(2026, 12, 1), new DateTime(2027, 1, 1)));
     }
+
+    [Fact]
+    public void Monthly_LastDayOfMonth_HandlesNegativeByMonthDay()
+    {
+        // BYMONTHDAY=-1 是「每月最后一天」；以前只认正数，这种系列一条都出不来。
+        var master = Master("FREQ=MONTHLY;BYMONTHDAY=-1", new DateTime(2026, 1, 31, 20, 0, 0));
+        var result = RecurrenceExpander.Expand(master, new DateTime(2026, 1, 1), new DateTime(2026, 4, 2));
+
+        Assert.Equal(new[]
+        {
+            new DateTime(2026, 1, 31, 20, 0, 0),
+            new DateTime(2026, 2, 28, 20, 0, 0),
+            new DateTime(2026, 3, 31, 20, 0, 0),
+        }, result);
+    }
+
+    [Fact]
+    public void Monthly_SecondTuesday_RespectsOrdinal()
+    {
+        var master = Master("FREQ=MONTHLY;BYDAY=2TU", new DateTime(2026, 11, 10, 9, 0, 0));
+        var result = RecurrenceExpander.Expand(master, new DateTime(2026, 11, 1), new DateTime(2027, 1, 1));
+
+        Assert.Equal(new[]
+        {
+            new DateTime(2026, 11, 10, 9, 0, 0),
+            new DateTime(2026, 12, 8, 9, 0, 0),
+        }, result);
+    }
+
+    [Fact]
+    public void Weekly_WithCount_DoesNotEmitPastCount()
+    {
+        // 2020 年起、只重复 3 次：2026 年的窗口里应该一条都没有，
+        // 跳过窗口之前迭代时不能把 COUNT 计数丢掉。
+        var master = Master("FREQ=WEEKLY;BYDAY=MO;COUNT=3", new DateTime(2020, 1, 6, 9, 0, 0));
+        var result = RecurrenceExpander.Expand(master, new DateTime(2026, 11, 1), new DateTime(2026, 12, 1));
+
+        Assert.Empty(result);
+    }
 }
 
 public class MonthWeekLayoutTests

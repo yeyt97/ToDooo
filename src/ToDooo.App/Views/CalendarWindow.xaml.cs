@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using ToDooo.Helpers;
 using ToDooo.Models;
 using ToDooo.Services;
 using ToDooo.ViewModels;
@@ -33,6 +34,7 @@ public sealed partial class CalendarWindow : UserControl
     private Action<DateTime>? _createRequested;
     private Action<Microsoft.UI.Input.InputSystemCursorShape?>? _setCursor;
     private Action<CalendarEvent>? _eventRequested;
+    private CountdownStore? _countdownStore;
     private const string DragKey = "ToDoooCalendarTask";
 
     // 月视图里跨日色条与单日 chip 共用同一组左缘度量，保证竖线中心、正文左缘完全对齐。
@@ -43,6 +45,10 @@ public sealed partial class CalendarWindow : UserControl
 
     /// <summary>正在格子间拖动的单次日程；与待办分开存，便于 Drop 时分辨对象类型。</summary>
     private CalendarEvent? _draggedEvent;
+
+    /// <summary>拖起日程时鼠标下的那一天（跨日日程用来决定落在哪一天）。</summary>
+    private DateTime? _draggedEventDate;
+
     private bool _previewOpen;
 
     /// <summary>当前窗口内要显示的事件，按开始时间排序；由同步结果填充。</summary>
@@ -129,7 +135,8 @@ public sealed partial class CalendarWindow : UserControl
         Action<DateTime> createRequested,
         Action<Microsoft.UI.Input.InputSystemCursorShape?> setCursor,
         CalendarSyncService? calendarSync = null,
-        Action<CalendarEvent>? eventRequested = null)
+        Action<CalendarEvent>? eventRequested = null,
+        CountdownStore? countdownStore = null)
     {
         if (_viewModel is not null)
         {
@@ -152,12 +159,23 @@ public sealed partial class CalendarWindow : UserControl
         _setCursor = setCursor;
         _calendarSync = calendarSync;
         _eventRequested = eventRequested;
+        if (countdownStore is not null && !ReferenceEquals(_countdownStore, countdownStore))
+        {
+            if (_countdownStore is not null)
+            {
+                _countdownStore.Changed -= OnCountdownStoreChanged;
+            }
+
+            _countdownStore = countdownStore;
+            _countdownStore.Changed += OnCountdownStoreChanged;
+        }
         _viewMode = settings.Current.CalendarViewMode >= 1
             ? CalendarViewMode.Day
             : CalendarViewMode.Month;
 
         _viewModel.Items.CollectionChanged += OnItemsChanged;
         _viewModel.DataChanged += OnViewModelDataChanged;
+        WireCountdownDrops();
         if (_calendarSync is not null)
         {
             _calendarSync.EventsChanged += OnCalendarEventsChanged;
@@ -239,6 +257,39 @@ public sealed partial class CalendarWindow : UserControl
 
     public void SetCloseRequested(Action closeRequested) => _closeRequested = closeRequested;
 
+    /// <summary>按上次保存的状态摆放详情侧栏（不带动画，也不通知宿主改变窗口宽度）。</summary>
+    public void ApplySavedDrawerState(bool collapsed)
+    {
+        if (collapsed == _rightPanelCollapsed)
+        {
+            return;
+        }
+
+        if (collapsed)
+        {
+            var drawerWidth = LeftColumn.Width.Value;
+            if (drawerWidth > 0)
+            {
+                _savedDrawerLogicalWidth = drawerWidth;
+            }
+
+            _rightPanelCollapsed = true;
+            RightPanelToggleIcon.Glyph = "\uE90D";
+            RightPanelToggleButton.Foreground = (Brush)Application.Current.Resources["TextSecondaryBrush"];
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(RightPanelToggleButton, "展开详情");
+            RightDrawerHost.Visibility = Visibility.Collapsed;
+            ApplyDrawerColumnWidths(0);
+            return;
+        }
+
+        _rightPanelCollapsed = false;
+        RightPanelToggleIcon.Glyph = "\uE90D";
+        RightPanelToggleButton.Foreground = (Brush)Application.Current.Resources["AccentBrush"];
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(RightPanelToggleButton, "收起详情");
+        RightDrawerHost.Visibility = Visibility.Visible;
+        ApplyDrawerColumnWidths(_savedDrawerLogicalWidth);
+    }
+
     private void CloseCalendar_Click(object sender, RoutedEventArgs e) => _closeRequested?.Invoke();
 
     private void OnCalendarEventsChanged(object? sender, EventArgs e) =>
@@ -260,7 +311,7 @@ public sealed partial class CalendarWindow : UserControl
 
         try
         {
-            var (from, to) = CalendarMonthWindow.For(_monthGridStart, _monthLoadedWeeks, _month, _pendingJumpDate);
+            var (from, to) = CalendarMonthWindow.For(_monthGridStart, _monthLoadedWeeks, _month, _pendingJumpDate, FirstDayOfWeek());
             _events = _calendarSync.LoadEvents(from, to);
         }
         catch
@@ -295,7 +346,7 @@ public sealed partial class CalendarWindow : UserControl
         if (showWatermark && ScrollMonthWatermark is not null &&
             ScrollMonthWatermarkMonth is not null && ScrollMonthWatermarkYear is not null)
         {
-            ScrollMonthWatermarkMonth.Text = $"{_month.Month}月";
+            ScrollMonthWatermarkMonth.Text = $"{_month.Month}";
             ScrollMonthWatermarkYear.Text = $"{_month.Year}";
             ScrollMonthWatermark.Visibility = Visibility.Visible;
         }
@@ -490,7 +541,7 @@ public sealed partial class CalendarWindow : UserControl
             {
                 _syncedRangeStart = from;
                 _syncedRangeEnd = to;
-                var (loadFrom, loadTo) = CalendarMonthWindow.For(_monthGridStart, _monthLoadedWeeks, _month, _pendingJumpDate);
+                var (loadFrom, loadTo) = CalendarMonthWindow.For(_monthGridStart, _monthLoadedWeeks, _month, _pendingJumpDate, FirstDayOfWeek());
                 var loaded = await Task.Run(() => _calendarSync.LoadEvents(loadFrom, loadTo), token);
                 _events = loaded;
                 ClearMonthLoadingSkeleton();
@@ -581,16 +632,9 @@ public sealed partial class CalendarWindow : UserControl
 
     private double GetUiScale()
     {
-        // 缩放比必须以「含抽屉的总宽」为基准，否则抽屉开合改的是实际宽度、基准也跟着变，
-        // 一除下来比例会飘，表现为开关抽屉时字体大小变一下。
-        var drawerWidth = _rightPanelCollapsed ? _savedDrawerLogicalWidth : 0;
-        var fallbackWidth = _settings is not null
-            ? Math.Max(MinLogicalWidth, _settings.Current.CalendarWidth)
-            : DefaultLogicalWidth;
-        var fallbackHeight = _settings is not null ? Math.Max(MinLogicalHeight, _settings.Current.CalendarHeight) : DefaultLogicalHeight;
-        var width = (Root.ActualWidth > 0 ? Root.ActualWidth : fallbackWidth) + drawerWidth;
-        var height = Root.ActualHeight > 0 ? Root.ActualHeight : fallbackHeight;
-        return Math.Clamp(Math.Min(width / DefaultLogicalWidth, height / DefaultLogicalHeight), 0.82, 1.55);
+        // 日历窗口可以自由缩放，界面字号不应该跟着窗口尺寸忽大忽小，
+        // 统一按 1.0 固定，尺寸变化只影响布局（谁被裁掉、谁换行），不影响文字大小。
+        return 1.0;
     }
 
     private double CalendarFontFactor() =>
@@ -979,22 +1023,31 @@ public sealed partial class CalendarWindow : UserControl
         });
     }
 
+    private DayOfWeek _lastFirstDayOfWeek = DayOfWeek.Monday;
+
+    private DayOfWeek FirstDayOfWeek() =>
+        (DayOfWeek)Math.Clamp(_settings?.Current.CalendarFirstDayOfWeek ?? (int)DayOfWeek.Monday, 0, 6);
+
     private void BuildWeekdayHeader()
     {
         WeekdayRow.Children.Clear();
         WeekdayRow.ColumnDefinitions.Clear();
 
-        var labels = new[] { "一", "二", "三", "四", "五", "六", "日" };
-        for (var i = 0; i < labels.Length; i++)
+        var first = FirstDayOfWeek();
+        _lastFirstDayOfWeek = first;
+        var allLabels = new[] { "日", "一", "二", "三", "四", "五", "六" };
+        for (var i = 0; i < 7; i++)
         {
+            var dow = (DayOfWeek)(((int)first + i) % 7);
+            var isWeekend = dow is DayOfWeek.Saturday or DayOfWeek.Sunday;
             WeekdayRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var text = new TextBlock
             {
-                Text = labels[i],
+                Text = allLabels[(int)dow],
                 FontSize = 10.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Foreground = (Brush)Application.Current.Resources[i >= 5 ? "TextMutedBrush" : "TextSecondaryBrush"],
+                Foreground = (Brush)Application.Current.Resources[isWeekend ? "TextMutedBrush" : "TextSecondaryBrush"],
             };
             Grid.SetColumn(text, i);
             WeekdayRow.Children.Add(text);
@@ -1007,6 +1060,13 @@ public sealed partial class CalendarWindow : UserControl
         if (viewModel is null || _settings is null)
         {
             return;
+        }
+
+        if (_lastFirstDayOfWeek != FirstDayOfWeek())
+        {
+            BuildWeekdayHeader();
+            _monthLoadedWeeks = 0;
+            _restoreScrollOffset = null;
         }
 
         TraceDrawerToggle("full-refresh");
@@ -1087,8 +1147,8 @@ public sealed partial class CalendarWindow : UserControl
         return $"{start:yyyy/M/d}–{end:yyyy/M/d}";
     }
 
-    private static DateTime WeekStart(DateTime date) =>
-        date.Date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+    private DateTime WeekStart(DateTime date) =>
+        CalendarMonthWindow.WeekStart(date, FirstDayOfWeek());
 
     private List<CalendarEntry> BuildEntries()
     {
@@ -1173,7 +1233,7 @@ public sealed partial class CalendarWindow : UserControl
         if (!keepExistingBuffer)
         {
             var anchor = _pendingJumpDate ?? _month;
-            _monthGridStart = CalendarMonthWindow.GridStartFor(anchor);
+            _monthGridStart = CalendarMonthWindow.GridStartFor(anchor, FirstDayOfWeek());
             _monthLoadedWeeks = CalendarMonthWindow.DefaultWeeks;
             _restoreScrollOffset = null;
         }
@@ -1249,7 +1309,7 @@ public sealed partial class CalendarWindow : UserControl
 
             foreach (var bar in layout.Bars)
             {
-                var barElement = BuildEventBar(bar, laneHeight, scale);
+                var barElement = BuildEventBar(bar, laneHeight, scale, weekStartDate);
                 Grid.SetRow(barElement, bar.Lane + 1);
                 Grid.SetColumn(barElement, bar.StartColumn);
                 Grid.SetColumnSpan(barElement, bar.ColumnSpan);
@@ -1538,7 +1598,7 @@ public sealed partial class CalendarWindow : UserControl
                 var itemsPanel = new StackPanel { Spacing = Math.Round(4 * scale) };
                 foreach (var dayEvent in dayEvents)
                 {
-                    itemsPanel.Children.Add(BuildDayEventCard(dayEvent, scale, showCalendarIcon: true));
+                    itemsPanel.Children.Add(BuildDayEventCard(dayEvent, scale, showCalendarIcon: true, anchorDate: date));
                 }
 
                 foreach (var entry in entries ?? new List<CalendarEntry>())
@@ -1760,7 +1820,8 @@ public sealed partial class CalendarWindow : UserControl
     }
 
     /// <summary>日视图里的一条日程：左侧日历色竖条 + 标题 + 时间段，单击看详情。</summary>
-    private UIElement BuildDayEventCard(CalendarEvent evt, double scale, bool showCalendarIcon = false)
+    private UIElement BuildDayEventCard(
+        CalendarEvent evt, double scale, bool showCalendarIcon = false, DateTime? anchorDate = null)
     {
         var color = ParseCalendarColor(evt.Color);
         var padY = Math.Round((showCalendarIcon ? 6 : 5.5) * scale);
@@ -1838,12 +1899,13 @@ public sealed partial class CalendarWindow : UserControl
         {
             _draggedEntry = null;
             _draggedEvent = evt;
+            _draggedEventDate = anchorDate;
             args.Data.Properties[DragKey] = true;
             args.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
         };
         card.DropCompleted += (_, _) => _draggedEvent = null;
         ToolTipService.SetToolTip(card, FormatEventTooltip(evt));
-        AttachEventContextFlyout(card, evt);
+        AttachEventContextFlyout(card, evt, () => anchorDate);
         card.Tapped += async (_, args) =>
         {
             args.Handled = true;
@@ -2126,7 +2188,7 @@ public sealed partial class CalendarWindow : UserControl
                     break;
                 }
 
-                chips.Children.Add(BuildEventChip(timed, scale));
+                chips.Children.Add(BuildEventChip(timed, scale, date));
             }
 
             foreach (var entry in entries ?? new List<CalendarEntry>())
@@ -2163,7 +2225,7 @@ public sealed partial class CalendarWindow : UserControl
     /// 画一条跨日事件色条。首尾是否圆角取决于它在整段里是否真的起点/终点，
     /// 这样跨周时左右会顶到格子边缘，看起来是连续的一条。
     /// </summary>
-    private Border BuildEventBar(EventBar bar, double laneHeight, double scale)
+    private Border BuildEventBar(EventBar bar, double laneHeight, double scale, DateTime weekStartDate)
     {
         var color = ParseCalendarColor(bar.Event.Color);
 
@@ -2219,9 +2281,29 @@ public sealed partial class CalendarWindow : UserControl
             Margin = new Thickness(6, 0, bar.RoundedEnd ? 6 : 0, 0),
             Background = new SolidColorBrush(fill),
             Child = content,
+            CanDrag = true,
         };
         ToolTipService.SetToolTip(pill, FormatEventTooltip(bar.Event));
-        AttachEventContextFlyout(pill, bar.Event);
+
+        // 记录右键落点在色条内的横向位置，用来判断点的是哪一列。
+        var barTapX = -1.0;
+        pill.RightTapped += (_, args) => barTapX = args.GetPosition(pill).X;
+        AttachEventContextFlyout(
+            pill, bar.Event, () => ResolveBarDate(barTapX, pill.ActualWidth, bar, weekStartDate));
+
+        // 跨日色条也能拖：拖起时用「按下那一列」当锚点日期，
+        // 拖到倒数日框就按那天建倒数日，拖到别的格子就整体平移。
+        var barPressX = -1.0;
+        pill.PointerPressed += (_, args) => barPressX = args.GetCurrentPoint(pill).Position.X;
+        pill.DragStarting += (_, args) =>
+        {
+            _draggedEntry = null;
+            _draggedEvent = bar.Event;
+            _draggedEventDate = ResolveBarDate(barPressX, pill.ActualWidth, bar, weekStartDate);
+            args.Data.Properties[DragKey] = true;
+            args.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+        };
+        pill.DropCompleted += (_, _) => _draggedEvent = null;
 
         // 色条本身可点击：单击看详情。
         pill.IsHitTestVisible = true;
@@ -2234,7 +2316,8 @@ public sealed partial class CalendarWindow : UserControl
     }
 
     /// <summary>日程右键菜单：编辑 / 删除，图标与其它菜单保持一致。</summary>
-    private void AttachEventContextFlyout(FrameworkElement host, CalendarEvent evt)
+    private void AttachEventContextFlyout(
+        FrameworkElement host, CalendarEvent evt, Func<DateTime?>? anchorDate = null)
     {
         var flyout = new MenuFlyout();
 
@@ -2245,6 +2328,27 @@ public sealed partial class CalendarWindow : UserControl
         };
         edit.Click += (_, _) => _ = EditEventAsync(evt);
         flyout.Items.Add(edit);
+
+        var countdown = new MenuFlyoutItem
+        {
+            Text = "创建为倒数日",
+            Icon = new FontIcon { Glyph = "\uE916" },
+        };
+        countdown.Click += (_, _) =>
+        {
+            // 直接用日程的标题和日期建倒数日，不弹框、也不弹撤销浮窗
+            // （倒数日删起来就是右键一下，撤销条反而碍事）。
+            // 跨日日程用「用户点的那一天」，而不是日程开始那天。
+            if (_countdownStore is null)
+            {
+                return;
+            }
+
+            SetRightPanelCollapsed(false);
+            var target = (anchorDate?.Invoke() ?? evt.StartAt).Date;
+            _countdownStore.Create(evt.Summary, target);
+        };
+        flyout.Items.Add(countdown);
 
         var delete = new MenuFlyoutItem
         {
@@ -2401,6 +2505,26 @@ public sealed partial class CalendarWindow : UserControl
     private DateTime? _rangeDragStart;
     private DateTime? _rangeDragEnd;
 
+    /// <summary>
+    /// 判断这次按下是否落在格子里的可拖动条目上（日程色条 / chip / 待办行）。
+    /// 是的话就不该启动「拖动框选日期区间新建日程」。
+    /// </summary>
+    private static bool IsPressInsideDraggableItem(object? originalSource, DependencyObject stopAt)
+    {
+        var node = originalSource as DependencyObject;
+        while (node is not null && !ReferenceEquals(node, stopAt))
+        {
+            if (node is UIElement { CanDrag: true })
+            {
+                return true;
+            }
+
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        return false;
+    }
+
     private void AttachCellInteractions(Border cell, DateTime date, bool selectable)
     {
         var normalBrush = selectable
@@ -2413,6 +2537,13 @@ public sealed partial class CalendarWindow : UserControl
             cell.PointerPressed += (_, args) =>
             {
                 if (_viewMode != CalendarViewMode.Month)
+                {
+                    return;
+                }
+
+                // 按在格子里的条目（日程色条 / 待办 chip）上是要拖条目本身，
+                // 不能把它当成「框选多天新建日程」的起点。
+                if (IsPressInsideDraggableItem(args.OriginalSource, cell))
                 {
                     return;
                 }
@@ -2541,6 +2672,14 @@ public sealed partial class CalendarWindow : UserControl
 
             args.Handled = true;
 
+            // 倒数日拖到某一天：直接改到那天，并做个日期跳动动画。
+            if (_draggedCountdownId is { } countdownId)
+            {
+                _draggedCountdownId = null;
+                MoveCountdownToDate(countdownId, target.Date);
+                return;
+            }
+
             // 单次日程：按原时长整体平移到目标日期，时间点不变。
             if (_draggedEvent is { } draggedEvent)
             {
@@ -2583,7 +2722,8 @@ public sealed partial class CalendarWindow : UserControl
 
             if (entry.Parent.DueAt is null)
             {
-                var dueAt = await PromptForTimeAsync(target);
+                // 没有日期时间：直接弹时间选择器，选好点确定就把日期+时间一起落库。
+                var dueAt = await PromptForTimeOnlyAsync(target);
                 if (dueAt is { } value)
                 {
                     _viewModel.ScheduleAt(entry.Parent, value);
@@ -2721,7 +2861,7 @@ public sealed partial class CalendarWindow : UserControl
     /// 格子里的定时日程：用「淡色填充 + 细圆头色条」的胶囊，和待办的空心圆区分开，
     /// 但仍按时间与待办混排。
     /// </summary>
-    private UIElement BuildEventChip(CalendarEvent evt, double scale)
+    private UIElement BuildEventChip(CalendarEvent evt, double scale, DateTime? anchorDate = null)
     {
         var color = ParseCalendarColor(evt.Color);
         var dark = _settings is null || Appearance.IsDark((ThemeMode)_settings.Current.ThemeMode);
@@ -2767,6 +2907,7 @@ public sealed partial class CalendarWindow : UserControl
         {
             _draggedEntry = null;
             _draggedEvent = evt;
+            _draggedEventDate = anchorDate;
             args.Data.Properties[DragKey] = true;
             args.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
         };
@@ -2776,7 +2917,7 @@ public sealed partial class CalendarWindow : UserControl
             args.Handled = true;
             await ShowEventPreviewAsync(evt);
         };
-        AttachEventContextFlyout(chip, evt);
+        AttachEventContextFlyout(chip, evt, () => anchorDate);
         return chip;
     }
 
@@ -2850,59 +2991,27 @@ public sealed partial class CalendarWindow : UserControl
         return chip;
     }
 
+    /// <summary>
+    /// 跨日色条覆盖多列，右键点在哪一列就用那天做日期：
+    /// 弹出菜单前记下点击位置，落点按「点在第几列」换算。
+    /// </summary>
+    private static DateTime ResolveBarDate(
+        double localX, double width, EventBar bar, DateTime weekStartDate)
+    {
+        var span = Math.Max(1, bar.ColumnSpan);
+        if (localX < 0 || width <= 0)
+        {
+            return weekStartDate.AddDays(bar.StartColumn);
+        }
+
+        var columnOffset = (int)Math.Floor(localX / (width / span));
+        columnOffset = Math.Clamp(columnOffset, 0, span - 1);
+        return weekStartDate.AddDays(bar.StartColumn + columnOffset);
+    }
+
     private void AttachEntryContextFlyout(FrameworkElement host, CalendarEntry entry)
     {
         var flyout = new MenuFlyout();
-
-        var toggleDone = new MenuFlyoutItem
-        {
-            Text = entry.IsDone ? "标记为未完成" : "标记为已完成",
-            Icon = new FontIcon { Glyph = "" },
-        };
-        toggleDone.Click += (_, _) =>
-        {
-            if (_viewModel is null)
-            {
-                return;
-            }
-
-            if (entry.Subtask is { } subtask)
-            {
-                _viewModel.SetSubtaskDone(entry.Parent, subtask, !entry.IsDone);
-            }
-            else
-            {
-                _viewModel.SetDone(entry.Parent, !entry.IsDone);
-            }
-
-            Refresh();
-        };
-        flyout.Items.Add(toggleDone);
-
-        var clearDue = new MenuFlyoutItem
-        {
-            Text = "清除时间",
-            Icon = new FontIcon { Glyph = "" },
-        };
-        clearDue.Click += (_, _) =>
-        {
-            if (_viewModel is null)
-            {
-                return;
-            }
-
-            if (entry.Subtask is { } subtask)
-            {
-                _viewModel.SetSubtaskDue(entry.Parent, subtask, null);
-            }
-            else
-            {
-                _viewModel.ClearDue(entry.Parent);
-            }
-
-            Refresh();
-        };
-        flyout.Items.Add(clearDue);
 
         var edit = new MenuFlyoutItem
         {
@@ -2933,22 +3042,41 @@ public sealed partial class CalendarWindow : UserControl
         _previewOpen = true;
         try
         {
-            var name = entry.Subtask is { } subtask
-                ? $"{entry.Parent.Title} › {subtask.Title}"
-                : entry.Parent.Title;
-            var dialog = CreateEntryDialog("删除待办", $"确定删除「{name}」吗？", "删除");
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            if (entry.Subtask is { } subtask)
             {
-                return;
-            }
+                // 子任务没有撤销路径（重建子任务会丢字段），这一条保留确认框。
+                var label = $"{entry.Parent.Title} › {subtask.Title}";
+                var dialog = CreateEntryDialog("删除子任务", $"确定删除「{label}」吗？", "删除");
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+                {
+                    return;
+                }
 
-            if (entry.Subtask is { } target)
-            {
-                _viewModel.DeleteSubtask(entry.Parent, target);
+                _viewModel.DeleteSubtask(entry.Parent, subtask);
             }
             else
             {
-                _viewModel.Delete(entry.Parent);
+                var item = entry.Parent;
+                var name = item.Title.Length > 18 ? item.Title[..18] + "…" : item.Title;
+                if (_settings?.Current.ConfirmBeforeDelete == true)
+                {
+                    var dialog = CreateEntryDialog("删除待办", $"确定删除「{name}」吗？", "删除");
+                    if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+                    {
+                        return;
+                    }
+
+                    _viewModel.Delete(item);
+                }
+                else
+                {
+                    _viewModel.Delete(item);
+                    ShowCalendarUndo($"已删除「{name}」", () =>
+                    {
+                        _viewModel.Restore(new List<TodoItem> { item });
+                        Refresh();
+                    });
+                }
             }
 
             Refresh();
@@ -2970,16 +3098,13 @@ public sealed partial class CalendarWindow : UserControl
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
         };
-        dialog.RequestedTheme = Root.RequestedTheme == ElementTheme.Default && _settings is not null
-            ? Appearance.ToElementTheme((ThemeMode)_settings.Current.ThemeMode)
-            : Root.RequestedTheme;
-        var dark = dialog.RequestedTheme == ElementTheme.Dark;
-        ThemePalette.ApplyTextControlPalette(dialog.Resources);
-        dialog.Resources["ContentDialogBackground"] = ThemePalette.CreateDialogAcrylicBrush(dark, CurrentTintMode());
-        dialog.Resources["ContentDialogBorderBrush"] = Application.Current.Resources["CardStrokeBrush"];
-        dialog.Resources["ContentDialogCornerRadius"] = new CornerRadius(8);
-        dialog.Resources["ContentDialogSmokeFill"] = new SolidColorBrush(Color.FromArgb(0x33, 0x00, 0x00, 0x00));
-        return dialog;
+
+        return DialogTheme.Apply(
+            dialog,
+            Root.RequestedTheme != ElementTheme.Default
+                ? Root.RequestedTheme
+                : Appearance.ToElementTheme((ThemeMode)(_settings?.Current.ThemeMode ?? 0)),
+            CurrentTintMode());
     }
 
     private static void SetTitleToolTip(DependencyObject target, string title) =>
@@ -3026,6 +3151,7 @@ public sealed partial class CalendarWindow : UserControl
     {
         SelectedDateText.Text = _selected.ToString("M 月 d 日 dddd");
         DetailsPanel.Children.Clear();
+        RefreshCountdownPanel();
 
         var dayEvents = EventsForDate(_selected).ToList();
         if (entries.Count == 0 && dayEvents.Count == 0)
@@ -3044,7 +3170,7 @@ public sealed partial class CalendarWindow : UserControl
         // 日程在上、待办在下，各自按时间排序。
         foreach (var dayEvent in dayEvents.OrderBy(e => e.StartAt))
         {
-            DetailsPanel.Children.Add(BuildDayEventCard(dayEvent, scale, showCalendarIcon: true));
+            DetailsPanel.Children.Add(BuildDayEventCard(dayEvent, scale, showCalendarIcon: true, anchorDate: _selected));
         }
 
         var parentsDueToday = entries
@@ -3068,1126 +3194,234 @@ public sealed partial class CalendarWindow : UserControl
         }
     }
 
+    // ---- 倒数日（日历侧栏下半部分） --------------------------------------------
 
-    private Grid BuildDetailRow(CalendarEntry entry)
+    private void OnCountdownStoreChanged() =>
+        DispatcherQueue.TryEnqueue(RefreshCountdownPanel);
+
+    /// <summary>刷新侧栏下半部分的倒数日列表。</summary>
+    private void RefreshCountdownPanel()
     {
-        var scale = GetUiScale();
+        CountdownPanel.Children.Clear();
+        if (_countdownStore is null)
+        {
+            return;
+        }
+
+        if (_countdownStore.Items.Count == 0)
+        {
+            CountdownPanel.Children.Add(new TextBlock
+            {
+                Text = "还没有倒数日，点右上角 + 新建",
+                FontSize = 12,
+                Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
+            });
+            return;
+        }
+
+        foreach (var item in _countdownStore.Items)
+        {
+            CountdownPanel.Children.Add(BuildCountdownRow(item));
+        }
+
+        PlayCountdownPulseIfNeeded();
+    }
+
+    private void NewCountdown_Click(object sender, RoutedEventArgs e) =>
+        _ = CreateCountdownAsync(DateTime.Today);
+
+    /// <summary>打开倒数日对话框新建（仅「+」按钮走这里；从日程创建是直接建，不弹框）。</summary>
+    private async Task CreateCountdownAsync(DateTime date)
+    {
+        if (_settings is null || _countdownStore is null)
+        {
+            return;
+        }
+
+        var dialog = new CountdownDialog(_settings, date);
+        dialog.ShowOver(null, topmost: IsHostTopmost?.Invoke() == true);
+        if (!await dialog.Result || dialog.Result2 is not { } result)
+        {
+            return;
+        }
+
+        _countdownStore.Create(result.Title, result.Date);
+    }
+
+    private Grid BuildCountdownRow(Models.CountdownItem item)
+    {
+        var days = item.DaysFromToday;
+        var (prefix, big, suffix) = days switch
+        {
+            > 0 => ("还有", days.ToString(), "天"),
+            0 => (string.Empty, "今天", string.Empty),
+            _ => ("已经", Math.Abs(days).ToString(), "天"),
+        };
+        var accent = days < 0
+            ? (Brush)Application.Current.Resources["TextMutedBrush"]
+            : (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+
         var row = new Grid
         {
             CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(8, Math.Round(6 * scale), 8, Math.Round(6 * scale)),
+            Padding = new Thickness(8, 6, 8, 6),
             Background = (Brush)Application.Current.Resources["LayerFillSecondaryBrush"],
-            CanDrag = true,
+            ColumnSpacing = 8,
         };
-        row.Tapped += async (_, _) => await ShowItemPreviewAsync(entry);
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(new TextBlock
+        {
+            Text = item.Title,
+            FontSize = 12.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"],
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        info.Children.Add(new TextBlock
+        {
+            Text = item.TargetDate.ToString("yyyy-MM-dd"),
+            FontSize = 10.5,
+            Foreground = (Brush)Application.Current.Resources["TextSecondaryBrush"],
+        });
+
+        var counter = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 2,
+        };
+
+        if (!string.IsNullOrEmpty(prefix))
+        {
+            counter.Children.Add(new TextBlock
+            {
+                Text = prefix,
+                FontSize = 9.5,
+                Foreground = accent,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 2),
+            });
+        }
+
+        counter.Children.Add(new TextBlock
+        {
+            Text = big,
+            FontSize = 15,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+            Foreground = accent,
+            VerticalAlignment = VerticalAlignment.Bottom,
+        });
+        if (!string.IsNullOrEmpty(suffix))
+        {
+            counter.Children.Add(new TextBlock
+            {
+                Text = suffix,
+                FontSize = 9.5,
+                Foreground = accent,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 2),
+            });
+        }
+
+        Grid.SetColumn(info, 0);
+        Grid.SetColumn(counter, 1);
+        row.Children.Add(info);
+        row.Children.Add(counter);
+
+        // 与日历/待办一致：右键修改、删除；按住可拖动排序。
+        row.ContextFlyout = BuildCountdownFlyout(item);
+        row.Tag = item.Id;
+        row.CanDrag = true;
+        row.DragStarting += (_, args) =>
+        {
+            _draggedEvent = null;
+            _draggedEntry = null;
+            _draggedCountdownId = item.Id;
+            args.Data.Properties[DragKey] = true;
+            args.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+        };
+        row.DropCompleted += (_, _) => _draggedCountdownId = null;
         row.PointerEntered += (_, _) =>
             row.Background = (Brush)Application.Current.Resources["HoverBrush"];
         row.PointerExited += (_, _) =>
             row.Background = (Brush)Application.Current.Resources["LayerFillSecondaryBrush"];
-        row.DragStarting += (sender, args) =>
-        {
-            _draggedEntry = entry;
-            _draggedEvent = null;
-            args.Data.Properties[DragKey] = true;
-            args.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
-        };
-        row.DropCompleted += (_, _) => _draggedEntry = null;
-
-        var content = new Grid { ColumnSpacing = 8 };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        // 与主界面待办行一致：可直接点选的圆圈 + 标签色竖线。
-        var check = new CheckBox
-        {
-            IsChecked = entry.IsDone,
-            Style = (Style)Application.Current.Resources["TodoCompletionCheckBoxStyle"],
-            Margin = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, "标记完成");
-        check.Tapped += (_, args) => args.Handled = true;
-        check.Click += (_, _) =>
-        {
-            if (_viewModel is null)
-            {
-                return;
-            }
-
-            var done = check.IsChecked == true;
-            if (entry.Subtask is { } subtask)
-            {
-                _viewModel.SetSubtaskDone(entry.Parent, subtask, done);
-            }
-            else
-            {
-                _viewModel.SetDone(entry.Parent, done);
-            }
-
-            Refresh();
-        };
-        content.Children.Add(check);
-
-        var bar = new Border
-        {
-            Width = 3,
-            CornerRadius = new CornerRadius(1.5),
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Background = new SolidColorBrush(TagColor(entry.TagIndex)),
-        };
-        Grid.SetColumn(bar, 1);
-        content.Children.Add(bar);
-
-        var title = new TextBlock
-        {
-            Text = entry.Title,
-            FontSize = Math.Round(12 * scale * CalendarFontFactor(), 1),
-            MaxLines = 2,
-            TextWrapping = TextWrapping.Wrap,
-            TextTrimming = TextTrimming.Clip,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)Application.Current.Resources[
-                entry.IsDone ? "TextMutedBrush" : "TextPrimaryBrush"],
-            TextDecorations = entry.IsDone
-                ? Windows.UI.Text.TextDecorations.Strikethrough
-                : Windows.UI.Text.TextDecorations.None,
-        };
-        SetTitleToolTip(title, entry.FullTitle);
-        Grid.SetColumn(title, 2);
-        content.Children.Add(title);
-
-        var time = new TextBlock
-        {
-            Text = entry.DueAt?.ToString("HH:mm") ?? string.Empty,
-            FontSize = Math.Round(11 * scale * CalendarFontFactor(), 1),
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)Application.Current.Resources[
-                entry.IsOverdue ? "OverdueBrush" : "TextMutedBrush"],
-        };
-        Grid.SetColumn(time, 3);
-        content.Children.Add(time);
-
-        row.Children.Add(content);
         return row;
     }
 
-    private void AddSubtaskRows(
-        StackPanel panel,
-        TodoItem parent,
-        DateTime? selectedDate,
-        bool undatedOnly,
-        bool showUndated = true)
+    private MenuFlyout BuildCountdownFlyout(Models.CountdownItem item)
     {
-        foreach (var subtask in parent.Subtasks)
-        {
-            if (undatedOnly && (subtask.DueAt is not null || subtask.IsDone))
-            {
-                continue;
-            }
+        var flyout = new MenuFlyout();
 
-            panel.Children.Add(BuildSubtaskRow(parent, subtask, selectedDate, showUndated));
-        }
+        var edit = new MenuFlyoutItem
+        {
+            Text = "编辑",
+            Icon = new FontIcon { Glyph = "\uE70F" },
+        };
+        edit.Click += (_, _) => _ = EditCountdownAsync(item);
+        flyout.Items.Add(edit);
+
+        var delete = new MenuFlyoutItem
+        {
+            Text = "删除",
+            Icon = new FontIcon { Glyph = "\uE74D" },
+        };
+        delete.Click += async (_, _) => await DeleteCountdownAsync(item);
+        flyout.Items.Add(delete);
+
+        return flyout;
     }
 
-    private Grid BuildSubtaskRow(
-        TodoItem parent,
-        SubtaskItem subtask,
-        DateTime? selectedDate,
-        bool showUndated = true)
+    private async Task EditCountdownAsync(Models.CountdownItem item)
     {
-        var scale = GetUiScale();
-        var entry = new CalendarEntry(parent, subtask);
-        var row = new Grid
-        {
-            // 缩进表示层级：从主任务文字左缘起排。
-            Padding = new Thickness(Math.Round(34 * scale), 2, 6, 2),
-            Background = (Brush)Application.Current.Resources["TransparentBrush"],
-            CanDrag = true,
-        };
-        row.Tapped += async (_, _) => await ShowItemPreviewAsync(entry);
-        row.PointerEntered += (_, _) =>
-            row.Background = (Brush)Application.Current.Resources["HoverBrush"];
-        row.PointerExited += (_, _) =>
-            row.Background = (Brush)Application.Current.Resources["TransparentBrush"];
-        row.DragStarting += (sender, args) =>
-        {
-            _draggedEntry = entry;
-            _draggedEvent = null;
-            args.Data.Properties[DragKey] = true;
-            args.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
-        };
-        row.DropCompleted += (_, _) => _draggedEntry = null;
-
-        var content = new Grid { ColumnSpacing = 8 };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        // 子任务同样用可点的圆圈 + 细一点的标签色竖线，只靠缩进区分层级。
-        var check = new CheckBox
-        {
-            IsChecked = subtask.IsDone,
-            Style = (Style)Application.Current.Resources["TodoCompletionCheckBoxStyle"],
-            Margin = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, "标记完成");
-        check.Tapped += (_, args) => args.Handled = true;
-        check.Click += (_, _) =>
-        {
-            if (_viewModel is null)
-            {
-                return;
-            }
-
-            _viewModel.SetSubtaskDone(parent, subtask, check.IsChecked == true);
-            Refresh();
-        };
-        content.Children.Add(check);
-
-        var bar = new Border
-        {
-            Width = 2,
-            CornerRadius = new CornerRadius(1),
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Opacity = 0.7,
-            Background = new SolidColorBrush(TagColor(parent.TagIndex)),
-        };
-        Grid.SetColumn(bar, 1);
-        content.Children.Add(bar);
-
-        var title = new TextBlock
-        {
-            Text = subtask.Title,
-            FontSize = Math.Round(11 * scale * CalendarFontFactor(), 1),
-            MaxLines = 1,
-            TextTrimming = TextTrimming.Clip,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)Application.Current.Resources[
-                subtask.IsDone ? "TextMutedBrush" : "TextSecondaryBrush"],
-            TextDecorations = subtask.IsDone
-                ? Windows.UI.Text.TextDecorations.Strikethrough
-                : Windows.UI.Text.TextDecorations.None,
-        };
-        SetTitleToolTip(title, entry.FullTitle);
-        Grid.SetColumn(title, 2);
-        content.Children.Add(title);
-
-        var due = subtask.DueAt;
-        var otherDay = due is { } dueValue && selectedDate is { } day && dueValue.Date != day.Date;
-        var timeText = due is null
-            ? showUndated ? "未定" : string.Empty
-            : otherDay
-                ? $"→ {due.Value:M/d HH:mm}"
-                : selectedDate is null
-                    ? due.Value.ToString("M/d HH:mm")
-                    : due.Value.ToString("HH:mm");
-        if (timeText.Length > 0)
-        {
-            var time = new TextBlock
-            {
-                Text = timeText,
-                FontSize = Math.Round(10 * scale, 1),
-                VerticalAlignment = VerticalAlignment.Center,
-                FontStyle = otherDay
-                    ? Windows.UI.Text.FontStyle.Italic
-                    : Windows.UI.Text.FontStyle.Normal,
-                Foreground = (Brush)Application.Current.Resources[
-                    entry.IsOverdue ? "OverdueBrush" : "TextMutedBrush"],
-            };
-            Grid.SetColumn(time, 3);
-            content.Children.Add(time);
-        }
-
-        row.Children.Add(content);
-        return row;
-    }
-
-    private async Task ShowItemPreviewAsync(CalendarEntry entry)
-    {
-        if (_previewOpen)
+        if (_settings is null || _countdownStore is null)
         {
             return;
         }
 
-        var settings = _settings;
-        _previewOpen = true;
-        try
-        {
-            var viewModel = _viewModel;
-            if (settings is null || viewModel is null)
-            {
-                return;
-            }
-
-            var scale = GetUiScale();
-            var primary = (Brush)Application.Current.Resources["TextPrimaryBrush"];
-            var secondary = (Brush)Application.Current.Resources["TextSecondaryBrush"];
-            var muted = (Brush)Application.Current.Resources["TextMutedBrush"];
-            var overdue = (Brush)Application.Current.Resources["OverdueBrush"];
-            var cardFill = (Brush)Application.Current.Resources["ItemCardBrush"];
-            var cardStroke = (Brush)Application.Current.Resources["ItemCardStrokeBrush"];
-            var tagColor = TagColor(entry.TagIndex);
-
-            Border Card(UIElement child) => new()
-            {
-                Padding = new Thickness(14, 12, 14, 12),
-                Background = cardFill,
-                BorderBrush = cardStroke,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Child = child,
-            };
-
-            TextBlock OptionRow(Panel host, string glyph, string label, string value)
-            {
-                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Math.Round(6 * scale) };
-                line.Children.Add(new FontIcon
-                {
-                    Glyph = glyph,
-                    FontSize = 12,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = muted,
-                });
-                var text = new TextBlock
-                {
-                    Text = value,
-                    FontSize = Math.Round(12.5 * scale, 1),
-                    TextWrapping = TextWrapping.Wrap,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = primary,
-                    IsTextSelectionEnabled = true,
-                };
-                line.Children.Add(text);
-
-                var row = new StackPanel { Spacing = Math.Round(3 * scale) };
-                row.Children.Add(new TextBlock
-                {
-                    Text = label,
-                    FontSize = Math.Round(10.5 * scale * CalendarFontFactor(), 1),
-                    Foreground = muted,
-                });
-                row.Children.Add(line);
-                host.Children.Add(row);
-                return text;
-            }
-
-            var panel = new StackPanel { Spacing = 10, MinWidth = Math.Round(330 * scale) };
-
-            // 主卡片：标签颜色竖条 + 完成勾 + 标题 + 时间/状态，与日程详情同一版式。
-            var headerGrid = new Grid { ColumnSpacing = Math.Round(10 * scale) };
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            headerGrid.Children.Add(new Border
-            {
-                Width = 4,
-                CornerRadius = new CornerRadius(2),
-                VerticalAlignment = VerticalAlignment.Stretch,
-                Background = new SolidColorBrush(tagColor),
-            });
-
-            var completionBox = new CheckBox
-            {
-                IsChecked = entry.IsDone,
-                Style = (Style)Application.Current.Resources["TodoCompletionCheckBoxStyle"],
-                Margin = new Thickness(0),
-                VerticalAlignment = VerticalAlignment.Top,
-            };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(completionBox, "标记完成");
-            Grid.SetColumn(completionBox, 1);
-            headerGrid.Children.Add(completionBox);
-
-            var headerText = new StackPanel { Spacing = Math.Round(6 * scale) };
-            headerText.Children.Add(new TextBlock
-            {
-                Text = entry.Title,
-                FontSize = Math.Round(16 * scale, 1),
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = entry.IsDone ? muted : primary,
-                TextDecorations = entry.IsDone
-                    ? Windows.UI.Text.TextDecorations.Strikethrough
-                    : Windows.UI.Text.TextDecorations.None,
-                IsTextSelectionEnabled = true,
-            });
-            var title = (TextBlock)headerText.Children[0];
-
-            if (entry.Subtask is not null)
-            {
-                OptionRow(headerText, "\uE73A", "主任务", entry.Parent.Title).Foreground = secondary;
-            }
-
-            var due = entry.DueAt;
-            var timeValueText = OptionRow(
-                headerText,
-                "\uE823",
-                "时间",
-                due is { } dueValue ? dueValue.ToString("yyyy/M/d HH:mm") : "无截止时间");
-            timeValueText.Foreground = due is not null && entry.IsOverdue ? overdue : secondary;
-
-            var statusValueText = OptionRow(
-                headerText,
-                "\uE930",
-                "状态",
-                entry.IsDone ? "已完成" : entry.IsOverdue ? "已逾期" : "未完成");
-            statusValueText.Foreground = entry.IsOverdue ? overdue : secondary;
-
-            Grid.SetColumn(headerText, 2);
-            headerGrid.Children.Add(headerText);
-            panel.Children.Add(Card(headerGrid));
-
-            // 选项卡片：标签 / 重复 / 重要。
-            var options = new StackPanel { Spacing = Math.Round(12 * scale) };
-            if (entry.TagIndex >= 0)
-            {
-                OptionRow(options, "\uE8EC", "标签", settings.GetTagName(entry.TagIndex));
-            }
-
-            if (entry.Subtask is null)
-            {
-                var parent = entry.Parent;
-                if (parent.Recurrence != TodoRecurrence.None)
-                {
-                    OptionRow(options, "\uE895", "重复", parent.RecurrenceText);
-                }
-
-                if (parent.IsImportant)
-                {
-                    OptionRow(options, "\uE734", "标记", "重要");
-                }
-            }
-
-            if (options.Children.Count > 0)
-            {
-                panel.Children.Add(Card(options));
-            }
-
-            // 备注卡片：子任务详情里先列自己的备注，再列主任务的备注。
-            var subtaskNote = entry.Subtask?.Note ?? string.Empty;
-            var parentNote = entry.Parent.Note;
-            if (!string.IsNullOrWhiteSpace(subtaskNote) || !string.IsNullOrWhiteSpace(parentNote))
-            {
-                var notes = new StackPanel { Spacing = Math.Round(12 * scale) };
-                if (!string.IsNullOrWhiteSpace(subtaskNote))
-                {
-                    OptionRow(notes, "", "备注", subtaskNote);
-                }
-
-                if (!string.IsNullOrWhiteSpace(parentNote))
-                {
-                    OptionRow(notes, "", entry.Subtask is not null ? "主任务备注" : "备注", parentNote);
-                }
-
-                panel.Children.Add(Card(notes));
-            }
-
-            // 子任务卡片（仅主任务）。
-            TextBlock? subtaskProgressText = null;
-            var subtaskRows = new List<(SubtaskItem Subtask, CheckBox Check, TextBlock Title, TextBlock Time)>();
-            if (entry.Subtask is null && entry.Parent.Subtasks.Count > 0)
-            {
-                var subHeader = new Grid { ColumnSpacing = Math.Round(8 * scale) };
-                subHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                subHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                subHeader.Children.Add(new TextBlock
-                {
-                    Text = "子任务",
-                    FontSize = Math.Round(10.5 * scale * CalendarFontFactor(), 1),
-                    Foreground = muted,
-                });
-                subtaskProgressText = new TextBlock
-                {
-                    Text = entry.Parent.SubtaskProgressText,
-                    FontSize = Math.Round(10.5 * scale * CalendarFontFactor(), 1),
-                    Foreground = muted,
-                };
-                Grid.SetColumn(subtaskProgressText, 1);
-                subHeader.Children.Add(subtaskProgressText);
-
-                var subList = new StackPanel { Spacing = Math.Round(8 * scale) };
-                subList.Children.Add(subHeader);
-                foreach (var subtask in entry.Parent.Subtasks)
-                {
-                    var (row, check, subTitle, subTime) = BuildSubtaskPreviewRow(entry.Parent, subtask, () =>
-                    {
-                        SyncPreviewVisuals();
-                        Refresh();
-                    });
-                    subtaskRows.Add((subtask, check, subTitle, subTime));
-                    subList.Children.Add(row);
-                }
-
-                panel.Children.Add(Card(subList));
-            }
-
-            void SyncPreviewVisuals()
-            {
-                var isDone = entry.Subtask is { } s ? s.IsDone : entry.Parent.IsDone;
-                completionBox.IsChecked = isDone;
-                title.Foreground = isDone ? muted : primary;
-                title.TextDecorations = isDone
-                    ? Windows.UI.Text.TextDecorations.Strikethrough
-                    : Windows.UI.Text.TextDecorations.None;
-
-                var isOverdue = entry.Subtask is { } s2 ? s2.IsOverdue : entry.Parent.IsOverdue;
-                timeValueText.Foreground = entry.DueAt is not null && isOverdue ? overdue : secondary;
-                statusValueText.Text = isDone ? "已完成" : isOverdue ? "已逾期" : "未完成";
-                statusValueText.Foreground = isOverdue ? overdue : secondary;
-
-                if (subtaskProgressText is not null)
-                {
-                    subtaskProgressText.Text = entry.Parent.SubtaskProgressText;
-                }
-
-                foreach (var (subtask, subCheck, subTitle, subTime) in subtaskRows)
-                {
-                    subCheck.IsChecked = subtask.IsDone;
-                    subTitle.Foreground = subtask.IsDone ? muted : primary;
-                    subTitle.TextDecorations = subtask.IsDone
-                        ? Windows.UI.Text.TextDecorations.Strikethrough
-                        : Windows.UI.Text.TextDecorations.None;
-                    subTime.Foreground = subtask.IsOverdue ? overdue : muted;
-                }
-            }
-
-            completionBox.Click += (_, _) =>
-            {
-                var done = completionBox.IsChecked == true;
-                if (entry.Subtask is { } subtask)
-                {
-                    viewModel.SetSubtaskDone(entry.Parent, subtask, done);
-                }
-                else
-                {
-                    viewModel.SetDone(entry.Parent, done);
-                }
-
-                SyncPreviewVisuals();
-                Refresh();
-            };
-
-            var dialog = new ContentDialog
-            {
-                XamlRoot = Root.XamlRoot,
-                Title = entry.Subtask is null ? "任务详情" : "子任务详情",
-                Content = new ScrollViewer
-                {
-                    Content = panel,
-                    MinWidth = Math.Round(350 * scale),
-                    MaxHeight = 430,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    Padding = new Thickness(0, 0, 8, 0),
-                },
-                PrimaryButtonText = "编辑",
-                CloseButtonText = "关闭",
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            dialog.RequestedTheme = Root.RequestedTheme == ElementTheme.Default
-                ? Appearance.ToElementTheme((ThemeMode)settings.Current.ThemeMode)
-                : Root.RequestedTheme;
-            var dark = dialog.RequestedTheme == ElementTheme.Dark;
-            ThemePalette.ApplyTextControlPalette(dialog.Resources);
-            dialog.Resources["ContentDialogBackground"] = ThemePalette.CreateDialogAcrylicBrush(dark, CurrentTintMode());
-            dialog.Resources["ContentDialogBorderBrush"] = Application.Current.Resources["CardStrokeBrush"];
-            dialog.Resources["ContentDialogCornerRadius"] = new CornerRadius(12);
-            dialog.Resources["ContentDialogSmokeFill"] = new SolidColorBrush(Color.FromArgb(0x33, 0x00, 0x00, 0x00));
-
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            {
-                // 等对话框完全收掉再开编辑窗口，避免和这次点击的收尾抢输入队列。
-                DispatcherQueue.TryEnqueue(() => _editRequested?.Invoke(entry.Parent));
-            }
-        }
-        finally
-        {
-            _previewOpen = false;
-        }
-    }
-
-    /// <summary>把 RRULE 翻译成一句人话，认不出的组合就退回原串。</summary>
-    private static string DescribeRRule(string rrule)
-    {
-        var rule = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var part in rrule.Split(';'))
-        {
-            var eq = part.IndexOf('=');
-            if (eq > 0)
-            {
-                rule[part[..eq].Trim().ToUpperInvariant()] = part[(eq + 1)..].Trim();
-            }
-        }
-
-        if (!rule.TryGetValue("FREQ", out var freq))
-        {
-            return rrule;
-        }
-
-        var interval = rule.TryGetValue("INTERVAL", out var intervalText) && int.TryParse(intervalText, out var parsed)
-            ? Math.Max(1, parsed)
-            : 1;
-
-        var head = freq.ToUpperInvariant() switch
-        {
-            "DAILY" => interval == 1 ? "每天" : $"每 {interval} 天",
-            "WEEKLY" => interval == 1 ? "每周" : $"每 {interval} 周",
-            "MONTHLY" => interval == 1 ? "每月" : $"每 {interval} 个月",
-            "YEARLY" => interval == 1 ? "每年" : $"每 {interval} 年",
-            _ => null,
-        };
-        if (head is null)
-        {
-            return rrule;
-        }
-
-        var parts = new List<string> { head };
-
-        if (rule.TryGetValue("BYDAY", out var byDay) && !string.IsNullOrWhiteSpace(byDay))
-        {
-            var names = byDay.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(token => token.Trim().ToUpperInvariant() switch
-                {
-                    "MO" => "周一",
-                    "TU" => "周二",
-                    "WE" => "周三",
-                    "TH" => "周四",
-                    "FR" => "周五",
-                    "SA" => "周六",
-                    "SU" => "周日",
-                    _ => null,
-                })
-                .Where(name => name is not null)
-                .ToList();
-            if (names.Count > 0)
-            {
-                parts.Add("（" + string.Join("、", names) + "）");
-            }
-        }
-
-        if (rule.TryGetValue("BYMONTHDAY", out var byMonthDay) && !string.IsNullOrWhiteSpace(byMonthDay))
-        {
-            parts.Add("（" + byMonthDay.Replace(",", "、") + " 日）");
-        }
-
-        if (rule.TryGetValue("COUNT", out var count))
-        {
-            parts.Add($"，共 {count} 次");
-        }
-        else if (rule.TryGetValue("UNTIL", out var until))
-        {
-            if (IcsCalendar.ParseStamp(until) is { } untilDate)
-            {
-                parts.Add($"，至 {untilDate:yyyy/M/d}");
-            }
-        }
-
-        return string.Concat(parts);
-    }
-
-
-    private async Task ShowEventPreviewAsync(CalendarEvent evt)
-    {
-        if (_previewOpen)
-        {
-            return;
-        }
-
-        var settings = _settings;
-        _previewOpen = true;
-        try
-        {
-            if (settings is null)
-            {
-                return;
-            }
-
-            var scale = GetUiScale();
-            var primary = (Brush)Application.Current.Resources["TextPrimaryBrush"];
-            var secondary = (Brush)Application.Current.Resources["TextSecondaryBrush"];
-            var muted = (Brush)Application.Current.Resources["TextMutedBrush"];
-            var accent = (Brush)Application.Current.Resources["AccentBrush"];
-            var cardFill = (Brush)Application.Current.Resources["ItemCardBrush"];
-            var cardStroke = (Brush)Application.Current.Resources["ItemCardStrokeBrush"];
-            var color = ParseCalendarColor(evt.Color);
-
-            Border Card(UIElement child, Thickness? padding = null) => new()
-            {
-                Padding = padding ?? new Thickness(14, 12, 14, 12),
-                Background = cardFill,
-                BorderBrush = cardStroke,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Child = child,
-            };
-
-            // 一行「图标 + 标签 + 值」，返回值是值文本，便于后续改色/加点击。
-            TextBlock OptionRow(Panel host, string glyph, string label, string value)
-            {
-                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Math.Round(6 * scale) };
-                line.Children.Add(new FontIcon
-                {
-                    Glyph = glyph,
-                    FontSize = 12,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = muted,
-                });
-                var text = new TextBlock
-                {
-                    Text = value,
-                    FontSize = Math.Round(12.5 * scale, 1),
-                    TextWrapping = TextWrapping.Wrap,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = primary,
-                    IsTextSelectionEnabled = true,
-                };
-                line.Children.Add(text);
-
-                var row = new StackPanel { Spacing = Math.Round(3 * scale) };
-                row.Children.Add(new TextBlock
-                {
-                    Text = label,
-                    FontSize = Math.Round(10.5 * scale * CalendarFontFactor(), 1),
-                    Foreground = muted,
-                });
-                row.Children.Add(line);
-                host.Children.Add(row);
-                return text;
-            }
-
-            var panel = new StackPanel { Spacing = 10, MinWidth = Math.Round(330 * scale) };
-
-            // 主卡片：颜色条 + 标题 + 时间 + 所属日历。
-            var headerGrid = new Grid { ColumnSpacing = Math.Round(10 * scale) };
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            headerGrid.Children.Add(new Border
-            {
-                Width = 4,
-                CornerRadius = new CornerRadius(2),
-                VerticalAlignment = VerticalAlignment.Stretch,
-                Background = new SolidColorBrush(color),
-            });
-
-            var headerText = new StackPanel { Spacing = Math.Round(6 * scale) };
-            headerText.Children.Add(new TextBlock
-            {
-                Text = evt.Summary,
-                FontSize = Math.Round(16 * scale, 1),
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = primary,
-                IsTextSelectionEnabled = true,
-            });
-
-            var timeText = evt.IsAllDay
-                ? $"{evt.StartAt:yyyy/M/d}（全天）"
-                : evt.EndAt is { } end && end.Date == evt.StartAt.Date
-                    ? $"{evt.StartAt:yyyy/M/d HH:mm}–{end:HH:mm}"
-                    : evt.EndAt is { } endMulti
-                        ? $"{evt.StartAt:yyyy/M/d HH:mm} – {endMulti:yyyy/M/d HH:mm}"
-                        : $"{evt.StartAt:yyyy/M/d HH:mm}";
-            OptionRow(headerText, "\uE823", "时间", timeText).Foreground = secondary;
-
-            var sourceName = _calendarSync?.Repository.GetSources()
-                .FirstOrDefault(s => s.Href == evt.CalendarHref)?.DisplayName;
-            if (!string.IsNullOrWhiteSpace(sourceName))
-            {
-                OptionRow(headerText, "\uE787", "日历", sourceName).Foreground = secondary;
-            }
-
-            Grid.SetColumn(headerText, 1);
-            headerGrid.Children.Add(headerText);
-            panel.Children.Add(Card(headerGrid));
-
-            // 选项卡片。
-            var options = new StackPanel { Spacing = Math.Round(12 * scale) };
-            if (!string.IsNullOrWhiteSpace(evt.RRule))
-            {
-                OptionRow(options, "\uE895", "重复", DescribeRRule(evt.RRule));
-            }
-
-            if (!string.IsNullOrWhiteSpace(evt.Location))
-            {
-                OptionRow(options, "\uE707", "地点", evt.Location);
-            }
-
-            if (evt.Priority > 0)
-            {
-                OptionRow(options, "\uE7C1", "优先级", evt.Priority switch { <= 4 => "高", 5 => "中", _ => "低" });
-            }
-
-            if (!string.IsNullOrEmpty(evt.Status) &&
-                !string.Equals(evt.Status, "CONFIRMED", StringComparison.OrdinalIgnoreCase))
-            {
-                OptionRow(options, "\uE8B7", "状态",
-                    string.Equals(evt.Status, "TENTATIVE", StringComparison.OrdinalIgnoreCase) ? "待定" : "已取消");
-            }
-
-            if (options.Children.Count > 0)
-            {
-                panel.Children.Add(Card(options));
-            }
-
-            // 详细信息卡片：备注 / 链接 / 分类。
-            var details = new StackPanel { Spacing = Math.Round(12 * scale) };
-            if (!string.IsNullOrWhiteSpace(evt.Notes))
-            {
-                OptionRow(details, "\uE70B", "备注", evt.Notes);
-            }
-
-            if (!string.IsNullOrWhiteSpace(evt.Url))
-            {
-                var linkText = OptionRow(details, "\uE71B", "链接", evt.Url);
-                linkText.Foreground = accent;
-                var capturedUrl = evt.Url;
-                linkText.Tapped += async (_, _) =>
-                {
-                    try
-                    {
-                        if (Uri.TryCreate(capturedUrl, UriKind.Absolute, out var uri))
-                        {
-                            await Windows.System.Launcher.LaunchUriAsync(uri);
-                        }
-                    }
-                    catch
-                    {
-                        // 打不开链接就忽略
-                    }
-                };
-            }
-
-            if (!string.IsNullOrWhiteSpace(evt.Categories))
-            {
-                OptionRow(details, "\uE8EC", "分类", evt.Categories);
-            }
-
-            if (details.Children.Count > 0)
-            {
-                panel.Children.Add(Card(details));
-            }
-
-            var dialog = new ContentDialog
-            {
-                XamlRoot = Root.XamlRoot,
-                Title = "日程详情",
-                Content = new ScrollViewer
-                {
-                    Content = panel,
-                    MinWidth = Math.Round(350 * scale),
-                    MaxHeight = 430,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    Padding = new Thickness(0, 0, 8, 0),
-                },
-                PrimaryButtonText = "编辑",
-                CloseButtonText = "关闭",
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            dialog.RequestedTheme = Root.RequestedTheme == ElementTheme.Default
-                ? Appearance.ToElementTheme((ThemeMode)settings.Current.ThemeMode)
-                : Root.RequestedTheme;
-            var dark = dialog.RequestedTheme == ElementTheme.Dark;
-            ThemePalette.ApplyTextControlPalette(dialog.Resources);
-            dialog.Resources["ContentDialogBackground"] = ThemePalette.CreateDialogAcrylicBrush(dark, CurrentTintMode());
-            dialog.Resources["ContentDialogBorderBrush"] = Application.Current.Resources["CardStrokeBrush"];
-            dialog.Resources["ContentDialogCornerRadius"] = new CornerRadius(12);
-            dialog.Resources["ContentDialogSmokeFill"] = new SolidColorBrush(Color.FromArgb(0x33, 0x00, 0x00, 0x00));
-
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            {
-                // 等详情关掉再开编辑窗，避免两个弹层抢焦点。
-                DispatcherQueue.TryEnqueue(() => _ = EditEventAsync(evt));
-            }
-        }
-        finally
-        {
-            _previewOpen = false;
-        }
-    }
-
-    /// <summary>编辑日程；循环日程先问范围，再决定改这一次还是整个系列。</summary>
-    private async Task EditEventAsync(CalendarEvent evt)
-    {
-        if (_calendarSync is null || _settings is null)
-        {
-            return;
-        }
-
-        var isRecurring = !string.IsNullOrEmpty(evt.RRule) || evt.RecurrenceId is not null;
-        var editSeries = false;
-
-        if (isRecurring)
-        {
-            var scope = await ChooseRecurringScopeAsync(
-                "编辑重复日程",
-                $"「{evt.Summary}」是重复日程，想改哪一部分？",
-                primaryText: "仅这一次",
-                secondaryText: "整个系列");
-            if (scope is null)
-            {
-                return;
-            }
-
-            editSeries = scope == RecurringScope.Series;
-        }
-
-        // 整个系列改为编辑母事件；仅这一次写 RECURRENCE-ID 覆盖实例。
-        var target = evt;
-        if (editSeries)
-        {
-            target = _calendarSync.GetSeriesMaster(evt) ?? evt;
-        }
-
-        var dialog = new CalendarEventDialog(
-            _settings, _calendarSync, target.StartAt.Date, target.CalendarHref, target,
-            editSeries ? string.Empty : isRecurring ? "（仅这一次）" : string.Empty,
-            allowRepeatEdit: !isRecurring || editSeries,
-            lockCalendar: isRecurring && !editSeries);
+        var dialog = new CountdownDialog(_settings, item.TargetDate, item);
         dialog.ShowOver(null, topmost: IsHostTopmost?.Invoke() == true);
-        if (!await dialog.Result || dialog.Draft is not { } draft)
+        if (!await dialog.Result || dialog.Result2 is not { } result)
         {
             return;
         }
 
-        // 换了日历：CalDAV 不能直接移动，走「新集合新建 + 删旧资源」。
-        var calendarChanged = dialog.TargetCalendarHref is { } href &&
-            !string.Equals(href, target.CalendarHref, StringComparison.OrdinalIgnoreCase);
-
-        try
-        {
-            if (calendarChanged)
-            {
-                await _calendarSync.MoveEventToCalendarAsync(target, dialog.TargetCalendarHref!, draft);
-            }
-            else if (editSeries)
-            {
-                await _calendarSync.UpdateSeriesAsync(target, draft);
-            }
-            else if (isRecurring)
-            {
-                await _calendarSync.UpdateOccurrenceAsync(evt, draft);
-            }
-            else
-            {
-                await _calendarSync.UpdateEventAsync(evt, draft);
-            }
-
-            LoadCachedEvents();
-            Refresh();
-        }
-        catch (CalDavPendingException pending)
-        {
-            LoadCachedEvents();
-            Refresh();
-            UpdateSyncPendingIndicator(pending.Message);
-        }
-        catch (CalDavException exception)
-        {
-            await ShowMessageAsync("保存失败", exception.Message);
-        }
+        _countdownStore.Update(item.Id, result.Title, result.Date);
     }
 
-    private enum RecurringScope
+    private async Task DeleteCountdownAsync(Models.CountdownItem item)
     {
-        Occurrence,
-        Series,
-    }
-
-    /// <summary>循环日程的作用范围选择：主按钮这一次，次按钮整个系列。</summary>
-    private async Task<RecurringScope?> ChooseRecurringScopeAsync(
-        string title, string message, string primaryText, string secondaryText)
-    {
-        var dialog = CreateEntryDialog(title, message, primaryText);
-        dialog.SecondaryButtonText = secondaryText;
-        dialog.DefaultButton = ContentDialogButton.Primary;
-
-        var result = await dialog.ShowAsync();
-        return result switch
-        {
-            ContentDialogResult.Primary => RecurringScope.Occurrence,
-            ContentDialogResult.Secondary => RecurringScope.Series,
-            _ => null,
-        };
-    }
-
-    private async Task DeleteEventAsync(CalendarEvent evt, bool confirm = true)
-    {
-        if (_calendarSync is null)
+        if (_settings is null || _countdownStore is null)
         {
             return;
         }
 
-        var isRecurring = !string.IsNullOrEmpty(evt.RRule) || evt.RecurrenceId is not null;
-        var deleteSeries = false;
-
-        if (confirm)
+        if (_settings.Current.ConfirmBeforeDelete)
         {
-            if (isRecurring)
+            var dialog = CreateEntryDialog("删除倒数日", $"确定删除「{item.Title}」吗？", "删除");
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
             {
-                var scope = await ChooseRecurringScopeAsync(
-                    "删除重复日程",
-                    $"「{evt.Summary}」是重复日程，删除 {evt.StartAt:M 月 d 日} 这一次还是整个系列？",
-                    primaryText: "仅这一次",
-                    secondaryText: "整个系列");
-                if (scope is null)
-                {
-                    return;
-                }
-
-                deleteSeries = scope == RecurringScope.Series;
-            }
-            else
-            {
-                var dialog = CreateEntryDialog(
-                    "删除日程",
-                    $"确定删除「{evt.Summary}」吗？",
-                    "删除");
-                if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-                {
-                    return;
-                }
-            }
-        }
-
-        try
-        {
-            if (isRecurring && !deleteSeries)
-            {
-                await _calendarSync.DeleteOccurrenceAsync(evt);
-            }
-            else
-            {
-                await _calendarSync.DeleteEventAsync(evt);
+                return;
             }
 
-            LoadCachedEvents();
-            Refresh();
-        }
-        catch (CalDavPendingException pending)
-        {
-            LoadCachedEvents();
-            Refresh();
-            UpdateSyncPendingIndicator(pending.Message);
-        }
-        catch (CalDavException exception)
-        {
-            await ShowMessageAsync("删除失败", exception.Message);
-        }
-    }
-
-    private async Task ShowMessageAsync(string title, string message)
-    {
-        if (_settings is null)
-        {
+            _countdownStore.Delete(item.Id);
             return;
         }
 
-        var dialog = new ContentDialog
+        var index = 0;
+        for (var i = 0; i < _countdownStore.Items.Count; i++)
         {
-            XamlRoot = Root.XamlRoot,
-            Title = title,
-            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
-            CloseButtonText = "知道了",
-        };
-        dialog.RequestedTheme = Root.RequestedTheme == ElementTheme.Default
-            ? Appearance.ToElementTheme((ThemeMode)_settings.Current.ThemeMode)
-            : Root.RequestedTheme;
-        var dark = dialog.RequestedTheme == ElementTheme.Dark;
-        ThemePalette.ApplyTextControlPalette(dialog.Resources);
-        dialog.Resources["ContentDialogBackground"] = ThemePalette.CreateDialogAcrylicBrush(dark, CurrentTintMode());
-        dialog.Resources["ContentDialogBorderBrush"] = Application.Current.Resources["CardStrokeBrush"];
-        dialog.Resources["ContentDialogCornerRadius"] = new CornerRadius(8);
-        dialog.Resources["ContentDialogSmokeFill"] = new SolidColorBrush(Color.FromArgb(0x33, 0x00, 0x00, 0x00));
-        await dialog.ShowAsync();
-    }
+            if (_countdownStore.Items[i].Id == item.Id)
+            {
+                index = i;
+                break;
+            }
+        }
 
-    private static TextBlock AddPreviewRow(StackPanel panel, string label, string value, Brush? valueBrush = null)
-    {
-        var row = new Grid { ColumnSpacing = 10 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 11,
-            VerticalAlignment = VerticalAlignment.Top,
-            Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
-        });
-        var valueText = new TextBlock
-        {
-            Text = value,
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = valueBrush ?? (Brush)Application.Current.Resources["TextPrimaryBrush"],
-        };
-        Grid.SetColumn(valueText, 1);
-        row.Children.Add(valueText);
-        panel.Children.Add(row);
-        return valueText;
-    }
-
-    private (Grid Row, CheckBox Check, TextBlock Title, TextBlock Time) BuildSubtaskPreviewRow(
-        TodoItem parent,
-        SubtaskItem subtask,
-        Action onChanged)
-    {
-        var primary = (Brush)Application.Current.Resources["TextPrimaryBrush"];
-        var muted = (Brush)Application.Current.Resources["TextMutedBrush"];
-        var overdue = (Brush)Application.Current.Resources["OverdueBrush"];
-
-        var row = new Grid { ColumnSpacing = 8 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var check = new CheckBox
-        {
-            IsChecked = subtask.IsDone,
-            Style = (Style)Application.Current.Resources["TodoCompletionCheckBoxStyle"],
-            Margin = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, "子任务完成");
-        check.Click += (_, _) =>
-        {
-            _viewModel?.SetSubtaskDone(parent, subtask, check.IsChecked == true);
-            onChanged();
-        };
-        row.Children.Add(check);
-
-        var title = new TextBlock
-        {
-            Text = subtask.Title,
-            FontSize = 11,
-            MaxLines = 2,
-            TextWrapping = TextWrapping.Wrap,
-            TextTrimming = TextTrimming.Clip,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = subtask.IsDone ? muted : primary,
-            TextDecorations = subtask.IsDone
-                ? Windows.UI.Text.TextDecorations.Strikethrough
-                : Windows.UI.Text.TextDecorations.None,
-        };
-        SetTitleToolTip(
-            title,
-            string.IsNullOrWhiteSpace(subtask.Note) ? subtask.Title : $"{subtask.Title}\n{subtask.Note}");
-        Grid.SetColumn(title, 1);
-        row.Children.Add(title);
-
-        var time = new TextBlock
-        {
-            Text = subtask.DueAt is { } due ? due.ToString("M/d HH:mm") : "无截止",
-            FontSize = 10,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = subtask.IsOverdue ? overdue : muted,
-        };
-        Grid.SetColumn(time, 2);
-        row.Children.Add(time);
-
-        return (row, check, title, time);
+        _countdownStore.Delete(item.Id);
+        ShowCalendarUndo($"已删除倒数日「{item.Title}」", () => _countdownStore.Restore(item, index));
     }
 
     private void MonthView_Click(object sender, RoutedEventArgs e) =>
@@ -4738,6 +3972,23 @@ public sealed partial class CalendarWindow : UserControl
         return confirmed ? dueAt ?? date.Date.AddHours(9) : null;
     }
 
+    /// <summary>拖到某天给无期待办补时间：只选时间，日期用拖到的那天。</summary>
+    private async Task<DateTime?> PromptForTimeOnlyAsync(DateTime date)
+    {
+        if (Root.XamlRoot is null)
+        {
+            return null;
+        }
+
+        var theme = Root.RequestedTheme == ElementTheme.Default
+            ? Appearance.ToElementTheme((ThemeMode)(_settings?.Current.ThemeMode ?? 0))
+            : Root.RequestedTheme;
+
+        var (confirmed, time) = await SubtaskDuePrompt.ShowTimeAsync(
+            Root.XamlRoot, theme, null, "设置时间", CurrentTintMode());
+        return confirmed ? date.Date + (time ?? TimeSpan.Zero) : null;
+    }
+
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (Visibility != Visibility.Visible)
@@ -4816,3 +4067,12 @@ public sealed partial class CalendarWindow : UserControl
         _settleTimer.Start();
     }
 }
+
+
+
+
+
+
+
+
+

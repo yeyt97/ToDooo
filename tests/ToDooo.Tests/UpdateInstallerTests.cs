@@ -77,6 +77,48 @@ public class UpdateInstallerTests
     }
 
     [Fact]
+    public void PortableUpdateScript_StagesThenSwapsWithRollback()
+    {
+        var script = UpdateInstaller.BuildPortableUpdateScript(
+            @"C:\Temp\ToDooo-1.10.2-win-x64.zip",
+            @"D:\apps\ToDooo\",
+            @"D:\apps\ToDooo\ToDooo.exe",
+            777);
+
+        // 先解到临时目录：解压失败时程序目录仍是完整的旧版本。
+        Assert.Contains("$stage = Join-Path $env:TEMP", script);
+        Assert.Contains("$target = Join-Path $stage", script);
+
+        // 临时目录里缺主程序就收摊，并把旧版本开回来。
+        Assert.Contains("stage incomplete", script);
+
+        // 换目录是「旧目录改名 → 新目录搬进来 → 确认 exe 在」，失败要能回滚。
+        Assert.Contains("Rename-Item -LiteralPath $destPath -NewName $backupLeaf", script);
+        Assert.Contains("Move-Item -LiteralPath $stage -Destination $destPath", script);
+        Assert.Contains("rolled back", script);
+        Assert.Contains("swap failed", script);
+
+        // 成功后才删旧目录、删下载包；顺序在重新启动之后。
+        Assert.True(
+            script.LastIndexOf("Start-Process", StringComparison.Ordinal) <
+            script.LastIndexOf("$backupLeaf", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PortableUpdateScript_SwapHappensAfterExtraction()
+    {
+        var script = UpdateInstaller.BuildPortableUpdateScript(
+            @"C:\Temp\a.zip",
+            @"C:\apps\ToDooo\",
+            @"C:\apps\ToDooo\ToDooo.exe",
+            1);
+
+        Assert.True(
+            script.IndexOf("ExtractToFile", StringComparison.Ordinal) <
+            script.IndexOf("Rename-Item -LiteralPath $destPath", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Launcher_RefusesMissingFiles()
     {
         Assert.False(UpdateInstaller.TryLaunchPortableUpdate(

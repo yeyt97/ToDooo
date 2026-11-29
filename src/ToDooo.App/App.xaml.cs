@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
@@ -13,10 +14,28 @@ public partial class App : Application
     private MainWindow? _window;
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
 
+    /// <summary>上一次弹「保存失败」提示的时间，避免循环写失败时刷屏。</summary>
+    private static DateTime _lastErrorNoticeUtc = DateTime.MinValue;
+
     public App()
     {
         InitializeComponent();
-        UnhandledException += (_, e) => Log(e.Exception);
+        UnhandledException += (_, e) =>
+        {
+            // 不标记 Handled 的话，任何一个没接住的异常都会直接结束进程，
+            // 用户正在编辑的内容会连同进程一起没掉。这里兜住、留痕、提示，然后继续跑。
+            ReportUnexpected(e.Exception, "界面异常");
+            e.Handled = true;
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            ReportUnexpected(e.ExceptionObject as Exception, "后台线程异常");
+
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            ReportUnexpected(e.Exception, "未观察到的任务异常");
+            e.SetObserved();
+        };
     }
 
     public TodoRepository Repository { get; private set; } = null!;
@@ -41,12 +60,25 @@ public partial class App : Application
         AppPaths.Ensure();
 
         EnableDarkWin32Menus();
-        ApplySystemAccent();
-        _uiSettings.ColorValuesChanged += (_, _) => _dispatcher?.TryEnqueue(ApplySystemAccent);
 
-        Repository = new TodoRepository(AppPaths.DatabasePath, AppPaths.BackupDir);
-        Repository.Initialize();
+        // 数据库打不开（损坏、被占用、磁盘故障）时不要直接死在启动阶段：
+        // 先试着用最近一次备份还原，再退化成「只能看、写不进去」的状态并告知用户。
+        try
+        {
+            Repository = new TodoRepository(AppPaths.DatabasePath, AppPaths.BackupDir);
+            Repository.Initialize();
+        }
+        catch (Exception exception)
+        {
+            Repository = DatabaseRecovery.RecoverOrFallback(exception);
+        }
+
+        Repository.WriteFailed += message => NotifyStorageProblem(message);
+
         Settings = new SettingsService();
+        ApplyAccentColor(Settings.Current.CustomAccentColor);
+        _uiSettings.ColorValuesChanged += (_, _) =>
+            _dispatcher?.TryEnqueue(() => ApplyAccentColor(Settings.Current.CustomAccentColor));
         // 地点联想的数据源来自设置（Nominatim / Photon / 高德），先应用再建窗口。
         PlaceSearchService.Configure(Settings.Current.PlaceSearchProvider, Settings.Current.PlaceSearchAmapKey);
         Notifier = new Notifier();
@@ -63,6 +95,36 @@ public partial class App : Application
         _window = new MainWindow(Repository, Settings, Notifier, CalendarSync);
         Notifier.Fallback = _window.ShowBalloon;
         _window.Startup();
+
+        if (DatabaseRecovery.Report is { } recoveryReport)
+        {
+            _window.ShowBalloon("数据恢复", recoveryReport);
+        }
+        else if (DatabaseRecovery.UsingTemporaryDatabase)
+        {
+            _window.ShowBalloon("临时数据库", "当前改动不会写入原数据，数据目录里的文件请及时复制走。");
+        }
+
+        CountdownStore.SaveFailed += () => NotifyStorageProblem("倒数日保存失败");        StickyNoteStore.SaveFailed += () => NotifyStorageProblem("便签保存失败");
+    }
+
+    /// <summary>
+    /// 写盘/写库失败时统一提示一次。同一分钟内只提示一条，避免一次故障刷满托盘。
+    /// 重点是把「失败」说出来——静默吞掉会让用户以为已经保存好了。
+    /// </summary>
+    private void NotifyStorageProblem(string message)
+    {
+        Log(new InvalidOperationException(message));
+
+        var now = DateTime.UtcNow;
+        if ((now - _lastErrorNoticeUtc).TotalSeconds < 60)
+        {
+            return;
+        }
+
+        _lastErrorNoticeUtc = now;
+        _dispatcher?.TryEnqueue(() =>
+            _window?.ShowBalloon("没有保存成功", $"{message}，内容仍保留在窗口中，请稍后重试。"));
     }
 
     /// <summary>
@@ -146,12 +208,31 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// 把系统强调色写进 AccentBrush / AccentGradientBrush 这两个共享实例：
-    /// 就地改颜色而不是换资源，已经引用它们的控件会跟着变，系统里改强调色也不用重启。
+    /// 把主题强调色写进 AccentBrush / AccentGradientBrush 这两个共享实例：
+    /// customHex 为空或无效时跟随系统强调色；就地改颜色而不是换资源，
+    /// 已经引用它们的控件会跟着变，不用重启。
     /// </summary>
-    private void ApplySystemAccent()
+    public static void ApplyAccentColor(string? customHex = null)
     {
-        var accent = _uiSettings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+        Windows.UI.Color accent;
+        Windows.UI.Color light;
+
+        if (TryParseHexColor(customHex, out var custom))
+        {
+            accent = custom;
+            light = Windows.UI.Color.FromArgb(
+                255,
+                (byte)Math.Clamp((int)Math.Round(custom.R + (255 - custom.R) * 0.35), 0, 255),
+                (byte)Math.Clamp((int)Math.Round(custom.G + (255 - custom.G) * 0.35), 0, 255),
+                (byte)Math.Clamp((int)Math.Round(custom.B + (255 - custom.B) * 0.35), 0, 255));
+        }
+        else
+        {
+            var ui = new Windows.UI.ViewManagement.UISettings();
+            accent = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+            light = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight2);
+        }
+
         if (Application.Current.Resources["AccentBrush"] is Microsoft.UI.Xaml.Media.SolidColorBrush brush)
         {
             brush.Color = accent;
@@ -160,10 +241,35 @@ public partial class App : Application
         if (Application.Current.Resources["AccentGradientBrush"] is Microsoft.UI.Xaml.Media.LinearGradientBrush gradient &&
             gradient.GradientStops.Count >= 2)
         {
-            gradient.GradientStops[0].Color =
-                _uiSettings.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight2);
+            gradient.GradientStops[0].Color = light;
             gradient.GradientStops[1].Color = accent;
         }
+    }
+
+    public static bool TryParseHexColor(string? hex, out Windows.UI.Color color)
+    {
+        color = default;
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return false;
+        }
+
+        var raw = hex.Trim();
+        if (raw.StartsWith('#'))
+        {
+            raw = raw[1..];
+        }
+
+        if (raw.Length != 6 ||
+            !byte.TryParse(raw[..2], System.Globalization.NumberStyles.HexNumber, null, out var r) ||
+            !byte.TryParse(raw[2..4], System.Globalization.NumberStyles.HexNumber, null, out var g) ||
+            !byte.TryParse(raw[4..6], System.Globalization.NumberStyles.HexNumber, null, out var b))
+        {
+            return false;
+        }
+
+        color = Windows.UI.Color.FromArgb(255, r, g, b);
+        return true;
     }
 
     // Win32 弹出菜单（托盘右键菜单）跟随 App 的深色主题。
@@ -208,16 +314,53 @@ public partial class App : Application
         }
     }
 
+    /// <summary>把异常记进 error.log。除已知的「用户可自愈」错误外，一律留痕。</summary>
+    public static void LogException(Exception exception) => Log(exception);
+
+    private static void ReportUnexpected(Exception? exception, string source)
+    {
+        if (exception is null)
+        {
+            return;
+        }
+
+        Log(exception);
+
+        // 后台线程的未处理异常没法恢复，只能记下来；界面线程的已经被兜住，继续跑。
+        _ = source;
+    }
+
+    private const long MaxLogBytes = 1024 * 1024;
+
     private static void Log(Exception exception)
     {
         try
         {
             AppPaths.Ensure();
+            RotateLogIfNeeded();
             File.AppendAllText(AppPaths.LogPath, $"[{DateTime.Now:O}] {exception}\r\n");
         }
         catch
         {
             // 日志失败忽略
         }
+    }
+
+    /// <summary>error.log 超过 1MB 就滚成 error.log.1，避免长年累月无限增长。</summary>
+    private static void RotateLogIfNeeded()
+    {
+        var path = AppPaths.LogPath;
+        if (!File.Exists(path) || new FileInfo(path).Length < MaxLogBytes)
+        {
+            return;
+        }
+
+        var archive = path + ".1";
+        if (File.Exists(archive))
+        {
+            File.Delete(archive);
+        }
+
+        File.Move(path, archive);
     }
 }

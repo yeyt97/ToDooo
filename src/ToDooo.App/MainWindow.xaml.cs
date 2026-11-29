@@ -235,6 +235,18 @@ public sealed partial class MainWindow : Window
         ScheduleCalendarRefresh();
     }
 
+    /// <summary>日历里拖动待办改期：改完给一次撤销，别让拖错一格变成不可挽回的操作。</summary>
+    private void RescheduleFromCalendar(TodoItem item, DateTime date)
+    {
+        var previousDue = item.DueAt;
+        ViewModel.Reschedule(item, date);
+
+        if (previousDue is { } old && item.DueAt != old)
+        {
+            ShowUndoReschedule(item, old);
+        }
+    }
+
     public void ShowFromTray()
     {
         // 远程桌面连接、拔掉外接屏之后，窗口可能留在已经消失的那块屏的坐标上：
@@ -644,9 +656,10 @@ public sealed partial class MainWindow : Window
                     _calendarSync,
                     _hwnd,
                     item => _ = EditItemAsync(item, _calendarHostWindow?.WindowInfo),
-                    (item, date) => ViewModel.Reschedule(item, date),
+                    (item, date) => RescheduleFromCalendar(item, date),
                     date => _ = AddTaskAtAsync(date, _calendarHostWindow?.WindowInfo),
-                    () => SetCalendarExpanded(false));
+                    () => SetCalendarExpanded(false),
+                    _countdownStore);
             }
 
             _calendarAnimating = true;
@@ -699,8 +712,6 @@ public sealed partial class MainWindow : Window
         _settingsWindow = new Views.SettingsWindow(
             _settings,
             OnSettingsChanged,
-            ExportDataAsync,
-            ImportDataAsync,
             _calendarSync,
             ExitApp);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;

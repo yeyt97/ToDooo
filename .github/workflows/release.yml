@@ -63,6 +63,23 @@ jobs:
           Set-Content -Path "$setup.sha256" -Value $hash -Encoding ASCII
           Write-Host "Installer: $setup ($hash)"
 
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $assets = @(
+            "ToDooo-$version-win-x64.zip",
+            "publish\ToDooo-$version-setup.exe"
+          )
+          $lines = foreach ($asset in $assets) {
+            if (-not (Test-Path $asset)) { throw "missing $asset" }
+            $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            # sha256sum 格式：hash + 两个空格 + 文件名。应用内更新会按文件名挑自己那一行。
+            "$hash  $(Split-Path -Leaf $asset)"
+          }
+          Set-Content -Path "SHA256SUMS.txt" -Value $lines -Encoding ASCII
+          Get-Content "SHA256SUMS.txt"
+
       - uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -70,4 +87,5 @@ jobs:
             ToDooo-*-win-x64.zip.sha256
             publish/ToDooo-*-setup.exe
             publish/ToDooo-*-setup.exe.sha256
+            SHA256SUMS.txt
           generate_release_notes: true

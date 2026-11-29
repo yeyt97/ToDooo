@@ -179,12 +179,153 @@ public static class UpdateService
     /// <summary>下载安装包到临时目录，返回本地路径；失败返回 null。</summary>
     public static Task<string?> DownloadSetupAsync(
         string version, IProgress<double>? progress, CancellationToken token = default)
-        => DownloadAsync(SetupDownloadUrl(version), $"ToDooo-{version}-setup.exe", progress, token);
+        => DownloadAsync(SetupDownloadUrl(version), SetupFileName(version), progress, token);
 
     /// <summary>下载绿色版压缩包到临时目录，返回本地路径；失败返回 null。</summary>
     public static Task<string?> DownloadPortableAsync(
         string version, IProgress<double>? progress, CancellationToken token = default)
-        => DownloadAsync(PortableDownloadUrl(version), $"ToDooo-{version}-win-x64.zip", progress, token);
+        => DownloadAsync(PortableDownloadUrl(version), PortableFileName(version), progress, token);
+
+    public static string SetupFileName(string version) => $"ToDooo-{version}-setup.exe";
+
+    public static string PortableFileName(string version) => $"ToDooo-{version}-win-x64.zip";
+
+    /// <summary>发布页附带的校验清单。</summary>
+    public static Uri? Sha256SumsUrl(string version) =>
+        ReleaseAssetUrl(version, "SHA256SUMS.txt");
+
+    /// <summary>
+    /// 取发布清单里某个文件的 SHA-256。清单不存在或里面没有这个文件时返回 null
+    /// （老版本发布还没带清单，这时只能做结构校验）。
+    /// </summary>
+    public static async Task<string?> FetchExpectedHashAsync(
+        string version, string fileName, CancellationToken token = default)
+    {
+        var uri = Sha256SumsUrl(version);
+        if (uri is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var response = await DownloadHttp.GetAsync(uri, token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            return ParseSums(text, fileName);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>从 sha256sum 格式的清单里挑出指定文件；单测直接吃这个。</summary>
+    public static string? ParseSums(string? text, string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(fileName))
+        {
+            return null;
+        }
+
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim().TrimStart('*');
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            // 常见两种写法：「hash  name」和「hash *name」。
+            var parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2)
+            {
+                continue;
+            }
+
+            var name = parts[^1].TrimStart('*');
+            if (name.Equals(fileName, StringComparison.OrdinalIgnoreCase) &&
+                parts[0].Length == 64)
+            {
+                return parts[0].ToLowerInvariant();
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>算文件 SHA-256（小写十六进制）。</summary>
+    public static async Task<string?> ComputeSha256Async(string path, CancellationToken token = default)
+    {
+        try
+        {
+            await using var stream = System.IO.File.OpenRead(path);
+            var hash = await System.Security.Cryptography.SHA256.HashDataAsync(stream, token)
+                .ConfigureAwait(false);
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 校验下载到的东西能不能装：有清单就比对 SHA-256，没有清单至少确认文件头是
+    /// EXE（MZ）或 ZIP（PK），别把「404 页面」当安装包跑起来。
+    /// </summary>
+    public static async Task<(bool Ok, string Message)> VerifyDownloadAsync(
+        string path, string version, string fileName, CancellationToken token = default)
+    {
+        if (!System.IO.File.Exists(path))
+        {
+            return (false, "安装包不见了，请重新下载。");
+        }
+
+        var expected = await FetchExpectedHashAsync(version, fileName, token).ConfigureAwait(false);
+        if (expected is not null)
+        {
+            var actual = await ComputeSha256Async(path, token).ConfigureAwait(false);
+            if (actual is null)
+            {
+                return (false, "读不出安装包的校验值。");
+            }
+
+            return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)
+                ? (true, string.Empty)
+                : (false, "安装包校验不一致，已停止安装。请重新下载。");
+        }
+
+        return HasExpectedSignature(path, fileName)
+            ? (true, string.Empty)
+            : (false, "下载到的文件不是有效的安装包，已停止安装。");
+    }
+
+    /// <summary>没有校验清单时的兜底：看文件头对不对。</summary>
+    public static bool HasExpectedSignature(string path, string fileName)
+    {
+        try
+        {
+            using var stream = System.IO.File.OpenRead(path);
+            var header = new byte[2];
+            if (stream.Read(header, 0, 2) < 2)
+            {
+                return false;
+            }
+
+            return fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                ? header[0] == (byte)'P' && header[1] == (byte)'K'
+                : header[0] == (byte)'M' && header[1] == (byte)'Z';
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private static async Task<string?> DownloadAsync(
         Uri? uri, string fileName, IProgress<double>? progress, CancellationToken token)

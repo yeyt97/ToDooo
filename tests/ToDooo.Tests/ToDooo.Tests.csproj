@@ -23,6 +23,7 @@
     <Compile Include="..\..\src\ToDooo.App\ViewModels\MainViewModel.cs" Link="Linked\ViewModels\MainViewModel.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\TodoRepository.cs" Link="Linked\Services\TodoRepository.cs" />
     <Compile Include="..\..\src\ToDooo.App\Helpers\NaturalDateParser.cs" Link="Linked\Helpers\NaturalDateParser.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Helpers\BulkObservableCollection.cs" Link="Linked\Helpers\BulkObservableCollection.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\UpdateService.cs" Link="Linked\Services\UpdateService.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\PlaceSearchService.cs" Link="Linked\Services\PlaceSearchService.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\PlaceSuggestion.cs" Link="Linked\Services\PlaceSuggestion.cs" />
@@ -39,6 +40,7 @@
     <Compile Include="..\..\src\ToDooo.App\Services\UpdateInstaller.cs" Link="Linked\Services\UpdateInstaller.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\SettingsService.cs" Link="Linked\Services\SettingsService.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\AppPaths.cs" Link="Linked\Services\AppPaths.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\AtomicFile.cs" Link="Linked\Services\AtomicFile.cs" />
     <Compile Include="..\..\src\ToDooo.App\Views\MonthWeekLayout.cs" Link="Linked\Views\MonthWeekLayout.cs" />
     <Compile Include="..\..\src\ToDooo.App\Views\CalendarMonthWindow.cs" Link="Linked\Views\CalendarMonthWindow.cs" />
   </ItemGroup>

@@ -87,6 +87,7 @@ public sealed partial class CalendarHostWindow : Window
         CalendarPane.RightPanelCollapsedChanged += OnDrawerCollapsedChanged;
         CalendarPane.SetCloseRequested(collapseRequested);
         CalendarPane.SetMaximizeRequested(ToggleMaximize);
+        CalendarPane.SetMinimizeRequested(MinimizeCalendar);
 
         // 恢复上次退出时的详情侧栏开合状态：重建窗口后左缘、上缘不动，先摆好侧栏再按最终宽度定窗。
         _drawerStateRestored = true;
@@ -152,12 +153,14 @@ public sealed partial class CalendarHostWindow : Window
 
     public void ShowNextTo(AppWindow owner, Action? onShown = null)
     {
-        // 重新摆放前先退出最大化，否则下次打开会停在上次的满屏位置。
+        // 重新摆放前先退出最大化 / 最小化，否则下次打开会停在上次的满屏或任务栏状态。
         if (_manualMaximized)
         {
             _manualMaximized = false;
             CalendarPane.SetMaximizedVisual(false);
         }
+
+        RestoreFromTaskbarIfMinimized();
 
         CalendarPane.JumpToToday();
         var scale = DpiScale.ForOwner(owner, _hwnd);
@@ -289,8 +292,21 @@ public sealed partial class CalendarHostWindow : Window
     public void HideImmediate()
     {
         SaveCalendarSize();
+        RestoreFromTaskbarIfMinimized();
         WindowCloak.Cancel(_hwnd, reveal: false);
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
+    }
+
+    /// <summary>窗口被收起时不能让它停在最小化：先把任务栏位置还掉再显示出来。</summary>
+    private void RestoreFromTaskbarIfMinimized()
+    {
+        if (_appWindow.Presenter is OverlappedPresenter presenter &&
+            presenter.State == OverlappedPresenterState.Minimized)
+        {
+            presenter.Restore();
+        }
+
+        SetTaskbarPresence(false);
     }
 
     public void ForceClose()
@@ -338,14 +354,15 @@ public sealed partial class CalendarHostWindow : Window
             presenter.IsResizable = false;
             // 允许最大化：标题栏上的按钮和 Win+↑ 都走这一条。
             presenter.IsMaximizable = true;
-            presenter.IsMinimizable = false;
+            // 允许最小化：最小化时临时借一个任务栏位置。
+            presenter.IsMinimizable = true;
         }
 
         var style = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE).ToInt64();
         style &= ~(NativeMethods.WS_THICKFRAME | NativeMethods.WS_DLGFRAME
             | NativeMethods.WS_CAPTION | NativeMethods.WS_BORDER);
         // 无边框窗口也要 WS_MAXIMIZEBOX，否则系统的 Win+↑ 根本不会给这个窗口发 SC_MAXIMIZE。
-        style |= NativeMethods.WS_MAXIMIZEBOX;
+        style |= NativeMethods.WS_MAXIMIZEBOX | NativeMethods.WS_MINIMIZEBOX;
         NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE, new IntPtr(style));
         InstallMaximizeHook();
 
@@ -394,10 +411,28 @@ public sealed partial class CalendarHostWindow : Window
                 return IntPtr.Zero;
             }
 
-            if (command == NativeMethods.SC_RESTORE)
+            if (command == NativeMethods.SC_RESTORE && _manualMaximized)
             {
+                // 只有「从我们自己最大化」的还原才拦；从任务栏点回来的还原交给系统默认处理。
                 RestoreFromMaximize();
                 return IntPtr.Zero;
+            }
+
+            if (command == NativeMethods.SC_MINIMIZE)
+            {
+                MinimizeCalendar();
+                return IntPtr.Zero;
+            }
+        }
+
+        // 还原时不光要退出最小化，还要把任务栏位置还掉。AppWindow.Changed 对这种窗口
+        // 不会报 presenter 变化（只在尺寸变化时来一次），所以直接听 WM_SIZE。
+        if (msg == NativeMethods.WM_SIZE && _taskbarPresence)
+        {
+            var sizeType = (int)(wParam.ToInt64() & 0xFFFF);
+            if (sizeType != NativeMethods.SIZE_MINIMIZED)
+            {
+                DispatcherQueue.TryEnqueue(() => SetTaskbarPresence(false));
             }
         }
 
@@ -415,6 +450,61 @@ public sealed partial class CalendarHostWindow : Window
             MaximizeToWorkArea();
         }
     }
+
+    /// <summary>
+    /// 最小化：日历平时是工具窗（不在任务栏也不在 Alt+Tab 里），最小化前先借一个任务栏位置，
+    /// 否则点下去就再也找不回来了。还原时再把位置还掉。
+    /// </summary>
+    private void MinimizeCalendar()
+    {
+        if (_appWindow.Presenter is not OverlappedPresenter presenter)
+        {
+            return;
+        }
+
+        RestoreFromMaximize();
+        SetTaskbarPresence(true);
+        presenter.Minimize();
+    }
+
+    /// <summary>工具窗默认不进任务栏；只在最小化期间显示。</summary>
+    private void SetTaskbarPresence(bool desired)
+    {
+        if (_taskbarPresence == desired || _hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _taskbarPresence = desired;
+        _appWindow.IsShownInSwitchers = desired;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        if (desired)
+        {
+            exStyle &= ~NativeMethods.WS_EX_TOOLWINDOW;
+            exStyle |= NativeMethods.WS_EX_APPWINDOW;
+        }
+        else
+        {
+            exStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+            exStyle &= ~NativeMethods.WS_EX_APPWINDOW;
+        }
+
+        NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
+
+        // 任务栏只在这种「显示状态变化」时才重排按钮：借一次 hide/show 让它刷新，
+        // 最小化时用 SW_SHOWMINNOACTIVE，避免顺手把窗口拉回来。
+        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
+        NativeMethods.ShowWindow(
+            _hwnd, _taskbarPresence && IsMinimizedVisual
+                ? NativeMethods.SW_SHOWMINNOACTIVE
+                : NativeMethods.SW_SHOWNOACTIVATE);
+    }
+
+    private bool _taskbarPresence;
+
+    private bool IsMinimizedVisual =>
+        _appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
 
     private void MaximizeToWorkArea()
     {

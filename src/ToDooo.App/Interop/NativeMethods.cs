@@ -36,6 +36,7 @@ internal static class NativeMethods
     public const int WM_DISPLAYCHANGE = 0x007E;
     public const int WM_WINDOWPOSCHANGING = 0x0046;
     public const int WM_SIZE = 0x0005;
+    public const int SIZE_MINIMIZED = 1;
     public const int WM_HOTKEY = 0x0312;
 
     public const uint MOD_ALT = 0x0001;
@@ -64,6 +65,7 @@ internal static class NativeMethods
     public const int SW_SHOW = 5;
     public const int SW_RESTORE = 9;
     public const int SW_SHOWNOACTIVATE = 4;
+    public const int SW_SHOWMINNOACTIVE = 7;
 
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;

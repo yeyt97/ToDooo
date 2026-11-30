@@ -295,11 +295,17 @@ public sealed partial class CalendarWindow : UserControl
     private void CloseCalendar_Click(object sender, RoutedEventArgs e) => _closeRequested?.Invoke();
 
     private Action? _maximizeRequested;
+    private Action? _minimizeRequested;
 
     /// <summary>最大化按钮交给宿主窗口去切：日历面板自己不知道窗口句柄。</summary>
     public void SetMaximizeRequested(Action action) => _maximizeRequested = action;
 
+    /// <summary>最小化同样交给宿主窗口：最小化时要顺带借一个任务栏位置。</summary>
+    public void SetMinimizeRequested(Action action) => _minimizeRequested = action;
+
     private void MaximizeCalendar_Click(object sender, RoutedEventArgs e) => _maximizeRequested?.Invoke();
+
+    private void MinimizeCalendar_Click(object sender, RoutedEventArgs e) => _minimizeRequested?.Invoke();
 
     /// <summary>双击标题栏最大化 / 还原，和普通 Windows 窗口一致。</summary>
     private void HeaderBar_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)

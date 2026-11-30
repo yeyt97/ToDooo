@@ -210,6 +210,22 @@
                     </StackPanel>
                 </Border>
                 <Button
+                    x:Name="MinimizeCalendarButton"
+                    AutomationProperties.Name="最小化"
+                    Click="MinimizeCalendar_Click"
+                    Style="{StaticResource FlatIconButtonStyle}"
+                    ToolTipService.ToolTip="最小化">
+                    <Path
+                        Width="10"
+                        Height="10"
+                        Data="M 0.8,5 L 8.6,5"
+                        Stretch="None"
+                        Stroke="{ThemeResource TextPrimaryBrush}"
+                        StrokeEndLineCap="Round"
+                        StrokeStartLineCap="Round"
+                        StrokeThickness="1.1" />
+                </Button>
+                <Button
                     x:Name="MaximizeCalendarButton"
                     AutomationProperties.Name="最大化"
                     Click="MaximizeCalendar_Click"

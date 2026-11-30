@@ -63,6 +63,9 @@ public sealed class AppSettings
     /// <summary>日历左侧详情侧栏是否收起（记住上次开合状态；默认展开）。</summary>
     public bool CalendarDetailsCollapsed { get; set; }
 
+    /// <summary>日历左侧详情侧栏的宽度（DIP）：拖动侧栏与日历之间的分隔条后记住。</summary>
+    public double CalendarDrawerWidth { get; set; } = 260;
+
     /// <summary>日历窗口上次的位置（屏幕像素）；为空则打开时摆到主窗口旁边。</summary>
     public int? CalendarX { get; set; }
 

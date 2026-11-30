@@ -424,6 +424,16 @@ public sealed partial class SettingsWindow : Window
         public required SolidColorBrush Background { get; init; }
 
         public required SolidColorBrush Foreground { get; init; }
+
+        public required TextBlock Text { get; init; }
+
+        public required Grid Content { get; init; }
+
+        public required ColumnDefinition BarColumn { get; init; }
+
+        public required ColumnDefinition IconColumn { get; init; }
+
+        public required FontIcon Icon { get; init; }
     }
 
     private NavItem[]? _navItems;
@@ -440,7 +450,15 @@ public sealed partial class SettingsWindow : Window
 
         var secondary = SolidColor(Application.Current.Resources["TextSecondaryBrush"]);
 
-        NavItem Make(string tag, RadioButton item, Border bar, FontIcon icon, TextBlock text)
+        NavItem Make(
+            string tag,
+            RadioButton item,
+            Border bar,
+            FontIcon icon,
+            TextBlock text,
+            Grid content,
+            ColumnDefinition barColumn,
+            ColumnDefinition iconColumn)
         {
             var background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
             var foreground = new SolidColorBrush(secondary);
@@ -456,16 +474,21 @@ public sealed partial class SettingsWindow : Window
                 Bar = bar,
                 Background = background,
                 Foreground = foreground,
+                Text = text,
+                Content = content,
+                BarColumn = barColumn,
+                IconColumn = iconColumn,
+                Icon = icon,
             };
         }
 
         _navItems = new[]
         {
-            Make("general", NavGeneral, NavGeneralBar, NavGeneralIcon, NavGeneralText),
-            Make("appearance", NavAppearance, NavAppearanceBar, NavAppearanceIcon, NavAppearanceText),
-            Make("reminders", NavReminders, NavRemindersBar, NavRemindersIcon, NavRemindersText),
-            Make("calendar", NavCalendar, NavCalendarBar, NavCalendarIcon, NavCalendarText),
-            Make("sticky", NavSticky, NavStickyBar, NavStickyIcon, NavStickyText),
+            Make("general", NavGeneral, NavGeneralBar, NavGeneralIcon, NavGeneralText, NavGeneralGrid, NavGeneralBarColumn, NavGeneralIconColumn),
+            Make("appearance", NavAppearance, NavAppearanceBar, NavAppearanceIcon, NavAppearanceText, NavAppearanceGrid, NavAppearanceBarColumn, NavAppearanceIconColumn),
+            Make("reminders", NavReminders, NavRemindersBar, NavRemindersIcon, NavRemindersText, NavRemindersGrid, NavRemindersBarColumn, NavRemindersIconColumn),
+            Make("calendar", NavCalendar, NavCalendarBar, NavCalendarIcon, NavCalendarText, NavCalendarGrid, NavCalendarBarColumn, NavCalendarIconColumn),
+            Make("sticky", NavSticky, NavStickyBar, NavStickyIcon, NavStickyText, NavStickyGrid, NavStickyBarColumn, NavStickyIconColumn),
         };
 
         return _navItems;
@@ -511,32 +534,22 @@ public sealed partial class SettingsWindow : Window
         // 展开时立刻显示文字（靠裁剪慢慢露出来）；收起时等动画结束再隐藏。
         if (!compact)
         {
-            NavGeneralText.Visibility = Visibility.Visible;
-            NavRemindersText.Visibility = Visibility.Visible;
-            NavCalendarText.Visibility = Visibility.Visible;
-            NavStickyText.Visibility = Visibility.Visible;
+            foreach (var item in NavItems())
+            {
+                item.Text.Visibility = Visibility.Visible;
+            }
         }
 
         // 图标在收起态居中，动画一开始就切好，避免过程中左右乱跳。
         // 收起时把左侧 4px 指示条列收掉、间距归零，否则图标会被推到裁剪边缘露出半截。
-        var iconMargin = compact ? new Thickness(0) : new Thickness(0);
-        NavGeneralIcon.Margin = iconMargin;
-        NavRemindersIcon.Margin = iconMargin;
-        NavCalendarIcon.Margin = iconMargin;
-        NavStickyIcon.Margin = iconMargin;
-
-        foreach (var (grid, barColumn, iconColumn, icon) in new[]
-                 {
-                     (NavGeneralGrid, NavGeneralBarColumn, NavGeneralIconColumn, NavGeneralIcon),
-                     (NavRemindersGrid, NavRemindersBarColumn, NavRemindersIconColumn, NavRemindersIcon),
-                     (NavCalendarGrid, NavCalendarBarColumn, NavCalendarIconColumn, NavCalendarIcon),
-                     (NavStickyGrid, NavStickyBarColumn, NavStickyIconColumn, NavStickyIcon),
-                 })
+        // 全部遍历 NavItems()，避免以后加导航项时漏掉某一项导致它被裁一半。
+        foreach (var item in NavItems())
         {
-            grid.ColumnSpacing = compact ? 0 : 12;
-            barColumn.Width = compact ? new GridLength(0) : new GridLength(4);
-            iconColumn.Width = compact ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-            icon.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+            item.Icon.Margin = new Thickness(0);
+            item.Content.ColumnSpacing = compact ? 0 : 12;
+            item.BarColumn.Width = compact ? new GridLength(0) : new GridLength(4);
+            item.IconColumn.Width = compact ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            item.Icon.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         }
 
         NavPanel.Margin = compact
@@ -569,10 +582,10 @@ public sealed partial class SettingsWindow : Window
             ApplyNavFrame(_navAnimTo);
             if (_navAnimCompact)
             {
-                NavGeneralText.Visibility = Visibility.Collapsed;
-                NavRemindersText.Visibility = Visibility.Collapsed;
-                NavCalendarText.Visibility = Visibility.Collapsed;
-                NavStickyText.Visibility = Visibility.Collapsed;
+                foreach (var item in NavItems())
+                {
+                    item.Text.Visibility = Visibility.Collapsed;
+                }
             }
         }
     }

@@ -45,6 +45,8 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Grid
                         x:Name="DragRegion"
@@ -134,6 +136,40 @@
                         Style="{StaticResource FlatIconButtonStyle}"
                         Click="SettingsButton_Click">
                         <FontIcon Glyph="&#xE713;" FontSize="14" />
+                    </Button>
+                    <Button
+                        x:Name="MinimizeWindowButton"
+                        Grid.Column="6"
+                        AutomationProperties.Name="最小化"
+                        Click="MinimizeWindow_Click"
+                        Style="{StaticResource FlatIconButtonStyle}"
+                        ToolTipService.ToolTip="最小化">
+                        <Path
+                            Width="10"
+                            Height="10"
+                            Data="M 0.8,5 L 8.6,5"
+                            Stretch="None"
+                            Stroke="{ThemeResource TextPrimaryBrush}"
+                            StrokeEndLineCap="Round"
+                            StrokeStartLineCap="Round"
+                            StrokeThickness="1.1" />
+                    </Button>
+                    <Button
+                        x:Name="CloseWindowButton"
+                        Grid.Column="7"
+                        AutomationProperties.Name="关闭到托盘"
+                        Click="CloseWindow_Click"
+                        Style="{StaticResource FlatIconButtonStyle}"
+                        ToolTipService.ToolTip="关闭到托盘">
+                        <Path
+                            Width="9"
+                            Height="9"
+                            Data="M 0.6,0.6 L 8.4,8.4 M 8.4,0.6 L 0.6,8.4"
+                            Stretch="None"
+                            Stroke="{ThemeResource TextPrimaryBrush}"
+                            StrokeEndLineCap="Round"
+                            StrokeStartLineCap="Round"
+                            StrokeThickness="1.1" />
                     </Button>
                 </Grid>
 

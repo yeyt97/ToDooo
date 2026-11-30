@@ -92,6 +92,97 @@ public sealed partial class CalendarWindow
     private void PanelSplitter_PointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
         _splitterDragging = false;
 
+    // ---- 左右分隔条：调侧栏与日历的宽度占比 ----------------------------------
+
+    private bool _sideSplitterDragging;
+    private double _sideSplitterStartX;
+    private double _sideSplitterStartWidth;
+
+    private void SideSplitter_PointerEntered(object sender, PointerRoutedEventArgs e) =>
+        _setCursor?.Invoke(Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast);
+
+    private void SideSplitter_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_sideSplitterDragging)
+        {
+            _setCursor?.Invoke(null);
+        }
+    }
+
+    private void SideSplitter_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (_rightPanelCollapsed ||
+            !e.GetCurrentPoint((UIElement)sender).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        _sideSplitterStartX = e.GetCurrentPoint(BodyGrid).Position.X;
+        _sideSplitterStartWidth = LeftColumn.ActualWidth;
+        _sideSplitterDragging = ((UIElement)sender).CapturePointer(e.Pointer);
+        SideSplitterBar.Opacity = 1;
+        e.Handled = true;
+    }
+
+    private void SideSplitter_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_sideSplitterDragging)
+        {
+            return;
+        }
+
+        // 只分列宽，不动窗口：窗口宽度保持不变，拖动改的是「侧栏 / 日历」各自的占比。
+        var available = LeftColumn.ActualWidth + RightColumn.ActualWidth;
+        if (available <= 0)
+        {
+            return;
+        }
+
+        var delta = e.GetCurrentPoint(BodyGrid).Position.X - _sideSplitterStartX;
+        var maxLeft = Math.Max(MinDrawerDragWidth, available - MinCalendarDragWidth);
+        var width = Math.Clamp(_sideSplitterStartWidth + delta, MinDrawerDragWidth, maxLeft);
+
+        LeftColumn.Width = new GridLength(width);
+        RightColumn.Width = new GridLength(1, GridUnitType.Star);
+        _calendarWidthDuringDrawerResize = null;
+        e.Handled = true;
+    }
+
+    private void SideSplitter_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_sideSplitterDragging)
+        {
+            return;
+        }
+
+        _sideSplitterDragging = false;
+        ((UIElement)sender).ReleasePointerCapture(e.Pointer);
+        _setCursor?.Invoke(null);
+        SideSplitterBar.Opacity = 0.55;
+
+        var width = LeftColumn.ActualWidth;
+        if (width <= 0)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        _savedDrawerLogicalWidth = width;
+        if (_settings is not null)
+        {
+            _settings.Current.CalendarDrawerWidth = Math.Round(width);
+            _settings.Save();
+        }
+
+        e.Handled = true;
+    }
+
+    private void SideSplitter_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _sideSplitterDragging = false;
+        SideSplitterBar.Opacity = 0.55;
+    }
+
     // ---- 把日程拖进倒数日框直接创建 -----------------------------------------
 
     /// <summary>

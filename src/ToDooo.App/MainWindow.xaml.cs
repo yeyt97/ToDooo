@@ -253,6 +253,12 @@ public sealed partial class MainWindow : Window
         // 显示是“显示”了，但人看不见，点托盘也像没反应。唤出前先把窗口拉回可见区域。
         EnsureOnVisibleDisplay();
 
+        // 可能是从任务栏最小化状态点回来的，SW_SHOW 叫不醒最小化的窗口。
+        if (NativeMethods.IsIconic(_hwnd))
+        {
+            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_RESTORE);
+        }
+
         if (!NativeMethods.IsWindowVisible(_hwnd))
         {
             WindowCloak.ShowCloaked(_hwnd, Root, _dispatcher, () =>
@@ -261,6 +267,7 @@ public sealed partial class MainWindow : Window
                 ExpandDock();
                 Activate();
                 NativeMethods.SetForegroundWindow(_hwnd);
+                RestoreCompanionCalendar();
             });
             return;
         }
@@ -270,6 +277,7 @@ public sealed partial class MainWindow : Window
         Activate();
         NativeMethods.SetForegroundWindow(_hwnd);
         KeepCalendarBehind();
+        RestoreCompanionCalendar();
     }
 
     /// <summary>
@@ -387,7 +395,8 @@ public sealed partial class MainWindow : Window
             presenter.SetBorderAndTitleBar(true, false);
             presenter.IsResizable = true;
             presenter.IsMaximizable = false;
-            presenter.IsMinimizable = false;
+            // 最小化交给自己的按钮：最小化期间临时借一个任务栏位置。
+            presenter.IsMinimizable = true;
             presenter.PreferredMinimumWidth = 320;
             presenter.PreferredMinimumHeight = 360;
         }
@@ -403,7 +412,9 @@ public sealed partial class MainWindow : Window
         NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
 
         // 不再手动剥掉 WS_THICKFRAME：那会让上面的 IsResizable 失效、边缘拖不动。
-        // 最小化/最大化按钮已由 OverlappedPresenter 关掉，这里只处理扩展样式。
+        var style = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE).ToInt64();
+        NativeMethods.SetWindowLongPtr(
+            _hwnd, NativeMethods.GWL_STYLE, new IntPtr(style | NativeMethods.WS_MINIMIZEBOX));
 
         ApplyCornerMask();
         ApplyDwmTheme(Appearance.IsDark((ThemeMode)_settings.Current.ThemeMode));
@@ -701,6 +712,102 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(CalendarButton, _calendarExpanded ? "收起日历" : "日历");
     }
 
+    // ---- 最小化 / 关闭到托盘 -------------------------------------------------
+
+    private bool _taskbarPresence;
+
+    /// <summary>关窗时日历还开着：记一下，从托盘/任务栏回来时再展开。</summary>
+    private bool _calendarHiddenWithWindow;
+
+    private void MinimizeWindow_Click(object sender, RoutedEventArgs e) => MinimizeToTaskbar();
+
+    private void CloseWindow_Click(object sender, RoutedEventArgs e) => HideToTray();
+
+    /// <summary>
+    /// 最小化：待办窗平时是工具窗（不进任务栏也不进 Alt+Tab），最小化前先借一个任务栏位置，
+    /// 否则点下去就再也找不回来了。和日历窗同一套做法。
+    /// </summary>
+    private void MinimizeToTaskbar()
+    {
+        if (_appWindow.Presenter is not OverlappedPresenter presenter || _hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        HideCompanionCalendar();
+        SetTaskbarPresence(true);
+        presenter.Minimize();
+    }
+
+    /// <summary>关闭 = 收进托盘：提醒、同步都还在跑，点托盘图标就能回来。</summary>
+    private void HideToTray()
+    {
+        if (_exiting || _hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        HideCompanionCalendar();
+        SavePosition();
+        WindowCloak.Cancel(_hwnd, reveal: false);
+        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
+    }
+
+    /// <summary>最小化/收进托盘时，日历跟着一起收；不一起收的话它会孤零零留在屏幕上。</summary>
+    private void HideCompanionCalendar()
+    {
+        if (!_calendarExpanded || _calendarHostWindow is null)
+        {
+            return;
+        }
+
+        _calendarHiddenWithWindow = true;
+        _calendarHostWindow.HideImmediate();
+        _calendarExpanded = false;
+        UpdateCalendarButtonVisual();
+    }
+
+    private void RestoreCompanionCalendar()
+    {
+        if (!_calendarHiddenWithWindow)
+        {
+            return;
+        }
+
+        _calendarHiddenWithWindow = false;
+        SetCalendarExpanded(true);
+    }
+
+    /// <summary>工具窗默认不进任务栏；只在最小化期间显示。</summary>
+    private void SetTaskbarPresence(bool desired)
+    {
+        if (_taskbarPresence == desired || _hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _taskbarPresence = desired;
+        _appWindow.IsShownInSwitchers = desired;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        if (desired)
+        {
+            exStyle &= ~NativeMethods.WS_EX_TOOLWINDOW;
+            exStyle |= NativeMethods.WS_EX_APPWINDOW;
+        }
+        else
+        {
+            exStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+            exStyle &= ~NativeMethods.WS_EX_APPWINDOW;
+        }
+
+        NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
+
+        // 任务栏只在显示状态变化时重排按钮，借一次 hide/show 让它刷新。
+        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
+        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+    }
+
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
         if (_settingsWindow is not null)
@@ -858,12 +965,14 @@ public sealed partial class MainWindow : Window
                     break; // 退出流程里放行，别再拦一次
                 }
 
-                ExitApp();
+                // 关闭按钮 = 收进托盘，不退出：提醒和同步还要继续跑。
+                HideToTray();
                 return IntPtr.Zero;
 
             case NativeMethods.WM_SYSCOMMAND:
                 if ((wParam.ToInt64() & 0xFFF0) == NativeMethods.SC_MINIMIZE)
                 {
+                    MinimizeToTaskbar();
                     return IntPtr.Zero;
                 }
 
@@ -880,9 +989,16 @@ public sealed partial class MainWindow : Window
                 break;
 
             case NativeMethods.WM_SIZE:
-                if (wParam.ToInt64() == 1) // SIZE_MINIMIZED：ShowWindow 等绕过 WM_SYSCOMMAND 的路径
+                if (wParam.ToInt64() == NativeMethods.SIZE_MINIMIZED)
                 {
-                    _dispatcher.TryEnqueue(() => NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_RESTORE));
+                    // 最小化期间任务栏里已经能看到它，这里不再强行还原。
+                    break;
+                }
+
+                // 从任务栏点回来：把借来的任务栏位置还掉。
+                if (_taskbarPresence)
+                {
+                    _dispatcher.TryEnqueue(() => SetTaskbarPresence(false));
                 }
 
                 break;

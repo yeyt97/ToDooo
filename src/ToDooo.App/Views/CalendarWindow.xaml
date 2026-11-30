@@ -281,12 +281,35 @@
             Padding="12,0,12,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="LeftColumn" Width="260" />
+                <ColumnDefinition x:Name="SideSplitterColumn" Width="10" />
                 <ColumnDefinition x:Name="RightColumn" Width="*" />
             </Grid.ColumnDefinitions>
 
+            <!--  可拖动分隔条：左右拖动调节侧栏和日历的宽度占比  -->
+            <Grid
+                x:Name="SideSplitter"
+                Grid.Column="1"
+                Background="Transparent"
+                PointerCaptureLost="SideSplitter_PointerCaptureLost"
+                PointerEntered="SideSplitter_PointerEntered"
+                PointerExited="SideSplitter_PointerExited"
+                PointerMoved="SideSplitter_PointerMoved"
+                PointerPressed="SideSplitter_PointerPressed"
+                PointerReleased="SideSplitter_PointerReleased">
+                <Border
+                    x:Name="SideSplitterBar"
+                    Width="3"
+                    Height="40"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource LayerStrokeBrush}"
+                    CornerRadius="1.5"
+                    Opacity="0.55" />
+            </Grid>
+
             <Border
                 x:Name="CalendarSurface"
-                Grid.Column="1"
+                Grid.Column="2"
                 Padding="8"
                 Background="{ThemeResource LayerFillSecondaryBrush}"
                 BorderBrush="{ThemeResource LayerStrokeBrush}"
@@ -331,8 +354,7 @@
 
             <Grid
                 x:Name="RightDrawerHost"
-                Grid.Column="0"
-                Margin="0,0,10,0">
+                Grid.Column="0">
             <Grid x:Name="RightPanelGrid">
                 <Grid.RowDefinitions>
                     <RowDefinition x:Name="UpperRow" Height="1*" />

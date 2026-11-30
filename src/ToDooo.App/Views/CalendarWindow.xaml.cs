@@ -28,6 +28,13 @@ public sealed partial class CalendarWindow : UserControl
     private const int MinCollapsedLogicalWidth = 400;
     private const int MinLogicalHeight = 440;
 
+    /// <summary>侧栏与日历之间那条竖向分隔条占的宽度。</summary>
+    private const double DrawerSplitterWidth = 10;
+
+    /// <summary>拖动分隔条时侧栏和日历各自的最小宽度（DIP）。</summary>
+    private const double MinDrawerDragWidth = 200;
+    private const double MinCalendarDragWidth = 360;
+
     private MainViewModel? _viewModel;
     private SettingsService? _settings;
     private CalendarSyncService? _calendarSync;
@@ -155,6 +162,10 @@ public sealed partial class CalendarWindow : UserControl
 
         _viewModel = viewModel;
         _settings = settings;
+        if (settings.Current.CalendarDrawerWidth is >= MinDrawerDragWidth and <= 640)
+        {
+            _savedDrawerLogicalWidth = settings.Current.CalendarDrawerWidth;
+        }
         _editRequested = editRequested;
         _rescheduleRequested = rescheduleRequested;
         _createRequested = createRequested;
@@ -696,6 +707,9 @@ public sealed partial class CalendarWindow : UserControl
             ? new GridLength(widthDuringResize)
             : new GridLength(1, GridUnitType.Star);
         LeftColumn.Width = drawer;
+        // 抽屉收起时把分隔条一起收掉，否则日历左边会多出一条可拖的空白。
+        SideSplitterColumn.Width = new GridLength(width > 0 ? DrawerSplitterWidth : 0);
+        SideSplitter.Visibility = width > 0 ? Visibility.Visible : Visibility.Collapsed;
         RightColumn.Width = calendar;
     }
 

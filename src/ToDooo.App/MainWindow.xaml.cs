@@ -719,6 +719,9 @@ public sealed partial class MainWindow : Window
     /// <summary>关窗时日历还开着：记一下，从托盘/任务栏回来时再展开。</summary>
     private bool _calendarHiddenWithWindow;
 
+    /// <summary>最小化时日历一起最小化了：回来时把它一起叫醒。</summary>
+    private bool _calendarMinimizedWithWindow;
+
     private void MinimizeWindow_Click(object sender, RoutedEventArgs e) => MinimizeToTaskbar();
 
     private void CloseWindow_Click(object sender, RoutedEventArgs e) => HideToTray();
@@ -734,7 +737,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        HideCompanionCalendar();
+        MinimizeCompanionCalendar();
         SetTaskbarPresence(true);
         presenter.Minimize();
     }
@@ -762,13 +765,36 @@ public sealed partial class MainWindow : Window
         }
 
         _calendarHiddenWithWindow = true;
+        _calendarMinimizedWithWindow = false;
         _calendarHostWindow.HideImmediate();
         _calendarExpanded = false;
         UpdateCalendarButtonVisual();
     }
 
+    /// <summary>
+    /// 最小化时日历一起最小化（不是隐藏）：两个窗口各自保留自己的任务栏项，
+    /// 否则先最小化的那个会被后最小化的顺手清掉，任务栏里只剩一个。
+    /// </summary>
+    private void MinimizeCompanionCalendar()
+    {
+        if (_calendarHostWindow is null)
+        {
+            return;
+        }
+
+        _calendarHiddenWithWindow = false;
+        _calendarMinimizedWithWindow = true;
+        _calendarHostWindow.MinimizeToTaskbar();
+    }
     private void RestoreCompanionCalendar()
     {
+        if (_calendarMinimizedWithWindow)
+        {
+            _calendarMinimizedWithWindow = false;
+            _calendarHostWindow?.RestoreFromTaskbar();
+            return;
+        }
+
         if (!_calendarHiddenWithWindow)
         {
             return;
@@ -995,10 +1021,15 @@ public sealed partial class MainWindow : Window
                     break;
                 }
 
-                // 从任务栏点回来：把借来的任务栏位置还掉。
+                // 从任务栏点回来：把借来的任务栏位置还掉，日历也一起叫醒。
                 if (_taskbarPresence)
                 {
                     _dispatcher.TryEnqueue(() => SetTaskbarPresence(false));
+                }
+
+                if (_calendarMinimizedWithWindow)
+                {
+                    _dispatcher.TryEnqueue(RestoreCompanionCalendar);
                 }
 
                 break;

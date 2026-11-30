@@ -467,6 +467,24 @@ public sealed partial class CalendarHostWindow : Window
         presenter.Minimize();
     }
 
+    /// <summary>
+    /// 待办窗最小化时连带调用：日历自己也最小化，并且保留自己的任务栏项。
+    /// 之前这里是直接 HideImmediate（还顺手把任务栏项收掉），两个窗口先后最小化时
+    /// 先最小化那个的任务栏项就被挤掉了。
+    /// </summary>
+    public void MinimizeToTaskbar() => MinimizeCalendar();
+
+    /// <summary>待办窗还原时连带调用：和从任务栏点回来走同一套收尾。</summary>
+    public void RestoreFromTaskbar()
+    {
+        if (_appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+        {
+            presenter.Restore();
+        }
+
+        SetTaskbarPresence(false);
+    }
+
     /// <summary>工具窗默认不进任务栏；只在最小化期间显示。</summary>
     private void SetTaskbarPresence(bool desired)
     {

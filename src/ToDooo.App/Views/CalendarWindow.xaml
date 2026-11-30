@@ -21,6 +21,7 @@
             Padding="14,0,10,0"
             Background="Transparent"
             ColumnSpacing="8"
+            DoubleTapped="HeaderBar_DoubleTapped"
             PointerCaptureLost="HeaderBar_PointerCaptureLost"
             PointerMoved="HeaderBar_PointerMoved"
             PointerPressed="HeaderBar_PointerPressed"
@@ -208,6 +209,17 @@
                             Content="日" />
                     </StackPanel>
                 </Border>
+                <Button
+                    x:Name="MaximizeCalendarButton"
+                    AutomationProperties.Name="最大化"
+                    Click="MaximizeCalendar_Click"
+                    Style="{StaticResource FlatIconButtonStyle}"
+                    ToolTipService.ToolTip="最大化">
+                    <FontIcon
+                        x:Name="MaximizeCalendarIcon"
+                        FontSize="11"
+                        Glyph="&#xE922;" />
+                </Button>
                 <Button
                     x:Name="CloseCalendarButton"
                     AutomationProperties.Name="关闭日窗"

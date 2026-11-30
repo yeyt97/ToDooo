@@ -86,6 +86,7 @@ public sealed partial class CalendarHostWindow : Window
         CalendarPane.HeaderDragCaptureLost += HeaderDragCaptureLost;
         CalendarPane.RightPanelCollapsedChanged += OnDrawerCollapsedChanged;
         CalendarPane.SetCloseRequested(collapseRequested);
+        CalendarPane.SetMaximizeRequested(ToggleMaximize);
 
         // 恢复上次退出时的详情侧栏开合状态：重建窗口后左缘、上缘不动，先摆好侧栏再按最终宽度定窗。
         _drawerStateRestored = true;
@@ -151,6 +152,13 @@ public sealed partial class CalendarHostWindow : Window
 
     public void ShowNextTo(AppWindow owner, Action? onShown = null)
     {
+        // 重新摆放前先退出最大化，否则下次打开会停在上次的满屏位置。
+        if (_manualMaximized)
+        {
+            _manualMaximized = false;
+            CalendarPane.SetMaximizedVisual(false);
+        }
+
         CalendarPane.JumpToToday();
         var scale = DpiScale.ForOwner(owner, _hwnd);
         var ownerHwnd = Win32Interop.GetWindowFromWindowId(owner.Id);
@@ -328,14 +336,18 @@ public sealed partial class CalendarHostWindow : Window
         {
             presenter.SetBorderAndTitleBar(false, false);
             presenter.IsResizable = false;
-            presenter.IsMaximizable = false;
+            // 允许最大化：标题栏上的按钮和 Win+↑ 都走这一条。
+            presenter.IsMaximizable = true;
             presenter.IsMinimizable = false;
         }
 
         var style = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE).ToInt64();
         style &= ~(NativeMethods.WS_THICKFRAME | NativeMethods.WS_DLGFRAME
             | NativeMethods.WS_CAPTION | NativeMethods.WS_BORDER);
+        // 无边框窗口也要 WS_MAXIMIZEBOX，否则系统的 Win+↑ 根本不会给这个窗口发 SC_MAXIMIZE。
+        style |= NativeMethods.WS_MAXIMIZEBOX;
         NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE, new IntPtr(style));
+        InstallMaximizeHook();
 
         var exStyle = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
         exStyle |= NativeMethods.WS_EX_TOOLWINDOW;
@@ -354,6 +366,86 @@ public sealed partial class CalendarHostWindow : Window
 
         ExtendsContentIntoTitleBar = false;
         ApplyWindowMaterial();
+    }
+
+    private bool _manualMaximized;
+    private NativeMethods.RECT _restoreRect;
+    private NativeMethods.SUBCLASSPROC? _maximizeProc;
+
+    /// <summary>
+    /// 接管最大化：无边框窗口交给系统 Maximize 会铺满整个屏幕（连任务栏一起盖住），
+    /// 所以自己按「工作区」摆放。Win+↑ / Win+↓ 走 SC_MAXIMIZE / SC_RESTORE，同样落到这里。
+    /// </summary>
+    private void InstallMaximizeHook()
+    {
+        _maximizeProc = MaximizeWndProc;
+        NativeMethods.SetWindowSubclass(_hwnd, _maximizeProc, (UIntPtr)1, IntPtr.Zero);
+    }
+
+    private IntPtr MaximizeWndProc(
+        IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, IntPtr dwRefData)
+    {
+        if (msg == NativeMethods.WM_SYSCOMMAND)
+        {
+            var command = (int)(wParam.ToInt64() & 0xFFF0);
+            if (command == NativeMethods.SC_MAXIMIZE)
+            {
+                MaximizeToWorkArea();
+                return IntPtr.Zero;
+            }
+
+            if (command == NativeMethods.SC_RESTORE)
+            {
+                RestoreFromMaximize();
+                return IntPtr.Zero;
+            }
+        }
+
+        return NativeMethods.DefSubclassProc(hWnd, msg, wParam, lParam);
+    }
+
+    private void ToggleMaximize()
+    {
+        if (_manualMaximized)
+        {
+            RestoreFromMaximize();
+        }
+        else
+        {
+            MaximizeToWorkArea();
+        }
+    }
+
+    private void MaximizeToWorkArea()
+    {
+        if (_manualMaximized || _hwnd == IntPtr.Zero ||
+            !NativeMethods.GetWindowRect(_hwnd, out var current))
+        {
+            return;
+        }
+
+        _restoreRect = current;
+        var area = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        _manualMaximized = true;
+        NativeMethods.SetWindowPos(
+            _hwnd, IntPtr.Zero, area.X, area.Y, area.Width, area.Height,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        CalendarPane.SetMaximizedVisual(true);
+    }
+
+    private void RestoreFromMaximize()
+    {
+        if (!_manualMaximized)
+        {
+            return;
+        }
+
+        _manualMaximized = false;
+        NativeMethods.SetWindowPos(
+            _hwnd, IntPtr.Zero, _restoreRect.Left, _restoreRect.Top,
+            _restoreRect.Right - _restoreRect.Left, _restoreRect.Bottom - _restoreRect.Top,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        CalendarPane.SetMaximizedVisual(false);
     }
 
     private void ApplyWindowMaterial()
@@ -406,7 +498,8 @@ public sealed partial class CalendarHostWindow : Window
     /// <summary>记住日历窗口位置，下次打开回到原处。</summary>
     public void SaveCalendarPosition()
     {
-        if (_hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
+        // 最大化时的坐标是整屏工作区，记下来会让下次一开窗就铺满。
+        if (_manualMaximized || _hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
         {
             return;
         }
@@ -432,7 +525,8 @@ public sealed partial class CalendarHostWindow : Window
 
     public void SaveCalendarSize()
     {
-        if (_hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
+        // 最大化尺寸不写进设置，否则还原后再开窗就是满屏。
+        if (_manualMaximized || _hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
         {
             return;
         }
@@ -518,6 +612,12 @@ public sealed partial class CalendarHostWindow : Window
 
     private void HeaderDragPressed(object? sender, PointerRoutedEventArgs e)
     {
+        // 最大化时不给拖也不给拉边：先还原再操作，免得把窗口拖成半截。
+        if (_manualMaximized)
+        {
+            return;
+        }
+
         if (Helpers.WindowDragHelper.TryBeginTouchDrag(_hwnd, Root, Root, e))
         {
             return;

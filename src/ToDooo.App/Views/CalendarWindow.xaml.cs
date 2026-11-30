@@ -3,7 +3,9 @@ using System.Numerics;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Input;
@@ -291,6 +293,55 @@ public sealed partial class CalendarWindow : UserControl
     }
 
     private void CloseCalendar_Click(object sender, RoutedEventArgs e) => _closeRequested?.Invoke();
+
+    private Action? _maximizeRequested;
+
+    /// <summary>最大化按钮交给宿主窗口去切：日历面板自己不知道窗口句柄。</summary>
+    public void SetMaximizeRequested(Action action) => _maximizeRequested = action;
+
+    private void MaximizeCalendar_Click(object sender, RoutedEventArgs e) => _maximizeRequested?.Invoke();
+
+    /// <summary>双击标题栏最大化 / 还原，和普通 Windows 窗口一致。</summary>
+    private void HeaderBar_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        // 双击在按钮上时不接管，免得连点关闭/翻月被当成最大化。
+        if (e.OriginalSource is FrameworkElement { } source && IsInsideButton(source))
+        {
+            return;
+        }
+
+        _maximizeRequested?.Invoke();
+        e.Handled = true;
+    }
+
+    private static bool IsInsideButton(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is ButtonBase)
+            {
+                return true;
+            }
+
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        return false;
+    }
+
+    /// <summary>最大化按钮是切换式的：图标与提示跟着窗口状态走。</summary>
+    public void SetMaximizedVisual(bool maximized)
+    {
+        if (MaximizeCalendarIcon is null)
+        {
+            return;
+        }
+
+        MaximizeCalendarIcon.Glyph = maximized ? "\uE923" : "\uE922";
+        var label = maximized ? "还原" : "最大化";
+        AutomationProperties.SetName(MaximizeCalendarButton, label);
+        ToolTipService.SetToolTip(MaximizeCalendarButton, label);
+    }
 
     private void OnCalendarEventsChanged(object? sender, EventArgs e) =>
         DispatcherQueue.TryEnqueue(() =>

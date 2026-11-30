@@ -23,6 +23,8 @@ internal static class NativeMethods
     public const int WM_NCHITTEST = 0x0084;
     public const int WM_NCLBUTTONDBLCLK = 0x00A3;
     public const int WM_SYSCOMMAND = 0x0112;
+    public const int SC_MAXIMIZE = 0xF030;
+    public const int SC_RESTORE = 0xF120;
     public const int WM_CLOSE = 0x0010;
     public const int WM_ACTIVATE = 0x0006;
     public const int WM_MOUSEACTIVATE = 0x0021;

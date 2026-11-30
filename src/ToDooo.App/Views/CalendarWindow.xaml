@@ -242,30 +242,6 @@
                     </Grid.RowDefinitions>
 
                     <Grid x:Name="WeekdayRow" Margin="8,0,8,6" />
-                    <!--  月视图滚动时的背景大数字水印（置于网格底层，低透明度不遮挡日程）  -->
-                    <StackPanel
-                        x:Name="ScrollMonthWatermark"
-                        Grid.Row="1"
-                        Canvas.ZIndex="-1"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        IsHitTestVisible="False"
-                        Opacity="0.09"
-                        Spacing="-14"
-                        Visibility="Collapsed">
-                        <TextBlock
-                            x:Name="ScrollMonthWatermarkMonth"
-                            HorizontalAlignment="Center"
-                            FontSize="128"
-                            FontWeight="Bold"
-                            Foreground="{ThemeResource TextPrimaryBrush}" />
-                        <TextBlock
-                            x:Name="ScrollMonthWatermarkYear"
-                            HorizontalAlignment="Center"
-                            FontSize="22"
-                            FontWeight="SemiBold"
-                            Foreground="{ThemeResource TextPrimaryBrush}" />
-                    </StackPanel>
 
                     <Grid
                         x:Name="DaysGrid"
@@ -346,7 +322,8 @@
                             x:Name="DetailsScroll"
                             Grid.Row="1"
                             AllowDrop="True"
-                            VerticalScrollBarVisibility="Auto">
+                            VerticalScrollBarVisibility="Auto"
+                            ZoomMode="Disabled">
                             <StackPanel x:Name="DetailsPanel" Spacing="4" />
                         </ScrollViewer>
                     </Grid>
@@ -413,7 +390,8 @@
                         <ScrollViewer
                             x:Name="CountdownScroll"
                             Grid.Row="1"
-                            VerticalScrollBarVisibility="Auto">
+                            VerticalScrollBarVisibility="Auto"
+                            ZoomMode="Disabled">
                             <StackPanel x:Name="CountdownPanel" Spacing="4" />
                         </ScrollViewer>
 

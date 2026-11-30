@@ -305,6 +305,7 @@ public sealed partial class MainWindow
         foreach (var win in _openStickyWindows.Values)
         {
             win.RefreshTheme();
+            win.RefreshAutoHideState();
         }
     }
 

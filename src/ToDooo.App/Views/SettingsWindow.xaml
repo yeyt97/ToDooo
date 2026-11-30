@@ -295,7 +295,7 @@
                     x:Name="AppearancePage"
                     Grid.Row="1"
                     Visibility="Collapsed"
-                    VerticalScrollBarVisibility="Auto">
+                    VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
                     <StackPanel Margin="0,0,12,0">
                         <!--  主题  -->
                         <Border Style="{StaticResource SettingCard}">
@@ -392,7 +392,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="3">
                                         <TextBlock Style="{StaticResource LabelText}" Text="鼠标移开时变淡" />
-                                        <TextBlock Style="{StaticResource HintText}" Text="鼠标离开待办和日历窗口后自动变淡。" />
+                                        <TextBlock Style="{StaticResource HintText}" Text="鼠标离开待办、日历和便签后自动变淡。" />
                                     </StackPanel>
                                     <ToggleSwitch
                                         x:Name="AutoHideToggle"
@@ -487,7 +487,7 @@
                 <ScrollViewer
                     x:Name="GeneralPage"
                     Grid.Row="1"
-                    VerticalScrollBarVisibility="Auto">
+                    VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
                     <StackPanel Margin="0,0,12,0">
 
                         <!--  开机自启  -->                        <Border Style="{StaticResource SettingCard}">
@@ -643,7 +643,7 @@
                     x:Name="RemindersPage"
                     Grid.Row="1"
                     Visibility="Collapsed"
-                    VerticalScrollBarVisibility="Auto">
+                    VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
                     <StackPanel Margin="0,0,12,0">
                         <Border Style="{StaticResource SettingCard}">
                             <Grid ColumnSpacing="16">
@@ -770,7 +770,7 @@
                     x:Name="CalendarPage"
                     Grid.Row="1"
                     Visibility="Collapsed"
-                    VerticalScrollBarVisibility="Auto">
+                    VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
                     <StackPanel Margin="0,0,12,0">
                         <!--  启动时默认展开日历  -->
                         <Border Style="{StaticResource SettingCard}">
@@ -805,17 +805,17 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="滚动月份提示" />
+                                    <TextBlock Style="{StaticResource LabelText}" Text="月份提示" />
                                     <TextBlock
                                         Style="{StaticResource HintText}"
-                                        Text="月视图滚动时提示当前年月。" />
+                                        Text="月视图中显示当前年月的方式。" />
                                 </StackPanel>
                                 <ComboBox
                                     x:Name="CalendarScrollMonthHintBox"
                                     Grid.Column="1"
                                     MinWidth="148"
                                     VerticalAlignment="Center"
-                                    AutomationProperties.Name="滚动月份提示"
+                                    AutomationProperties.Name="月份提示"
                                     SelectionChanged="CalendarScrollMonthHint_SelectionChanged">
                                     <ComboBoxItem Content="关闭" />
                                     <ComboBoxItem Content="顶部胶囊" />
@@ -1227,7 +1227,7 @@
                     x:Name="StickyPage"
                     Grid.Row="1"
                     VerticalScrollBarVisibility="Auto"
-                    Visibility="Collapsed">
+                    Visibility="Collapsed" ZoomMode="Disabled">
                     <StackPanel Margin="0,0,12,0" Spacing="0">
                         <!--  默认新建颜色  -->
                         <Border Style="{StaticResource SettingCard}">

@@ -60,7 +60,7 @@
             Grid.Row="1"
             Padding="18,2,18,6"
             VerticalScrollBarVisibility="Auto"
-            VerticalScrollMode="Auto">
+            VerticalScrollMode="Auto" ZoomMode="Disabled">
             <StackPanel Spacing="12">
                 <TextBox
                     x:Name="TitleBox"

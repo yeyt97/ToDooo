@@ -1,11 +1,15 @@
 using System.Diagnostics;
 using System.IO;
+using System.Numerics;
+using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
 using ToDooo.Helpers;
 using ToDooo.Interop;
@@ -271,9 +275,57 @@ public sealed partial class SettingsWindow : Window
         };
 
         UpdateNavSelectionVisuals(tag);
+
+        // 与 Twinkle Tray 的 pageSectionIn 一致：整页从下方 90px 处升起，0.6s 收尾，
+        // 透明度在 80% 处就到 1，剩下的位移尾巴完全看得见，所以显得飘。
+        if (_ready)
+        {
+            PlayPageRise(PageForTag(tag));
+        }
     }
 
-    /// <summary>侧栏选中态：整条高亮底色 + 左侧竖条 + 图标文字提亮。</summary>
+    private FrameworkElement PageForTag(string tag) => tag switch
+    {
+        "appearance" => AppearancePage,
+        "reminders" => RemindersPage,
+        "calendar" => CalendarPage,
+        "sticky" => StickyPage,
+        _ => GeneralPage,
+    };
+
+    /// <summary>
+    /// 照搬 Twinkle Tray 的 <c>pageSectionIn</c>：
+    /// <c>animation: 0.6s cubic-bezier(0.075, 0.82, 0.165, 1)</c>，
+    /// 关键帧为 0% 透明 + 下移 90px、80% 完全不透明、100% 归位。
+    /// </summary>
+    private static void PlayPageRise(FrameworkElement element, float rise = 90f)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var compositor = visual.Compositor;
+        // cubic-bezier(0.075, 0.82, 0.165, 1)：起手极快、尾巴很长。
+        var ease = compositor.CreateCubicBezierEasingFunction(
+            new Vector2(0.075f, 0.82f), new Vector2(0.165f, 1f));
+
+        visual.StopAnimation("Translation");
+        visual.StopAnimation("Opacity");
+
+        var slide = compositor.CreateVector3KeyFrameAnimation();
+        slide.InsertKeyFrame(0f, new Vector3(0f, rise, 0f));
+        slide.InsertKeyFrame(1f, Vector3.Zero, ease);
+        slide.Duration = TimeSpan.FromMilliseconds(600);
+
+        var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0f, 0f);
+        fade.InsertKeyFrame(0.8f, 1f, ease);
+        fade.InsertKeyFrame(1f, 1f);
+        fade.Duration = TimeSpan.FromMilliseconds(600);
+
+        visual.StartAnimation("Translation", slide);
+        visual.StartAnimation("Opacity", fade);
+    }
+
+    /// <summary>侧栏选中态：整条高亮底色 + 左侧竖条 + 图标文字提亮，全部做渐变过渡。</summary>
     private void UpdateNavSelectionVisuals(string selectedTag)
     {
         // XAML 加载过程中 Checked 可能先于其它元素就绪触发，等全部就位后再画。
@@ -285,25 +337,138 @@ public sealed partial class SettingsWindow : Window
 
         var resources = Application.Current.Resources;
         var accent = (Brush)resources["AccentBrush"];
-        var primary = (Brush)resources["TextPrimaryBrush"];
-        var secondary = (Brush)resources["TextSecondaryBrush"];
-        var selectedBackground = (Brush)resources["NavSelectedBrush"];
-        var transparent = (Brush)resources["TransparentBrush"];
+        var primary = SolidColor(resources["TextPrimaryBrush"]);
+        var secondary = SolidColor(resources["TextSecondaryBrush"]);
+        var selectedBackground = SolidColor(resources["NavSelectedBrush"]);
+        var clear = Color.FromArgb(0, 0, 0, 0);
 
-        void Apply(RadioButton item, Border bar, FontIcon icon, TextBlock text, bool selected)
+        foreach (var nav in NavItems())
         {
-            item.Background = selected ? selectedBackground : transparent;
-            bar.Background = accent;
-            bar.Opacity = selected ? 1 : 0;
-            icon.Foreground = selected ? primary : secondary;
-            text.Foreground = selected ? primary : secondary;
+            var selected = nav.Tag == selectedTag;
+            // 强调色条本身跟着主题/自定义主题色走，这里每次重新取，别缓存旧画刷。
+            nav.Bar.Background = accent;
+            SetAccentBar(nav.Bar, selected, _ready);
+
+            if (!_ready)
+            {
+                nav.Background.Color = selected ? selectedBackground : clear;
+                nav.Foreground.Color = selected ? primary : secondary;
+                continue;
+            }
+
+            AnimateBrushColor(nav.Background, selected ? selectedBackground : clear);
+            AnimateBrushColor(nav.Foreground, selected ? primary : secondary);
+        }
+    }
+
+    /// <summary>
+    /// 强调条从左侧「长出来」，照抄 Twinkle Tray 的
+    /// <c>::before { transform: scaleX(0); transform-origin: 0 50%; transition: transform .2s, opacity .2s }</c>。
+    /// </summary>
+    private static void SetAccentBar(Border bar, bool selected, bool animate)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(bar);
+        visual.CenterPoint = new Vector3(0f, (float)(bar.Height / 2), 0f);
+        var target = new Vector3(selected ? 1f : 0f, 1f, 1f);
+
+        if (!animate)
+        {
+            visual.StopAnimation("Scale");
+            visual.Scale = target;
+            return;
         }
 
-        Apply(NavAppearance, NavAppearanceBar, NavAppearanceIcon, NavAppearanceText, selectedTag == "appearance");
-        Apply(NavGeneral, NavGeneralBar, NavGeneralIcon, NavGeneralText, selectedTag == "general");
-        Apply(NavReminders, NavRemindersBar, NavRemindersIcon, NavRemindersText, selectedTag == "reminders");
-        Apply(NavCalendar, NavCalendarBar, NavCalendarIcon, NavCalendarText, selectedTag == "calendar");
-        Apply(NavSticky, NavStickyBar, NavStickyIcon, NavStickyText, selectedTag == "sticky");
+        var compositor = visual.Compositor;
+        var ease = compositor.CreateCubicBezierEasingFunction(
+            new Vector2(0.25f, 0.1f), new Vector2(0.25f, 1f));
+
+        var scale = compositor.CreateVector3KeyFrameAnimation();
+        scale.InsertKeyFrame(0f, new Vector3(visual.Scale.X, 1f, 1f));
+        scale.InsertKeyFrame(1f, target, ease);
+        scale.Duration = TimeSpan.FromMilliseconds(200);
+        visual.StartAnimation("Scale", scale);
+    }
+
+    private static Color SolidColor(object? resource) =>
+        resource is SolidColorBrush { Color: var color } ? color : Colors.Transparent;
+
+    private static void AnimateBrushColor(SolidColorBrush brush, Color to)
+    {
+        if (brush.Color == to)
+        {
+            return;
+        }
+
+        var animation = new ColorAnimation
+        {
+            To = to,
+            Duration = new Duration(TimeSpan.FromMilliseconds(200)),
+            EnableDependentAnimation = true,
+        };
+        Storyboard.SetTarget(animation, brush);
+        Storyboard.SetTargetProperty(animation, "Color");
+
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(animation);
+        storyboard.Begin();
+    }
+
+    private sealed class NavItem
+    {
+        public required string Tag { get; init; }
+
+        public required RadioButton Item { get; init; }
+
+        public required Border Bar { get; init; }
+
+        public required SolidColorBrush Background { get; init; }
+
+        public required SolidColorBrush Foreground { get; init; }
+    }
+
+    private NavItem[]? _navItems;
+
+    /// <summary>
+    /// 每个导航项固定一份画刷：颜色在渐变里被反复改写，不能每次换新画刷，否则动画会断。
+    /// </summary>
+    private NavItem[] NavItems()
+    {
+        if (_navItems is not null)
+        {
+            return _navItems;
+        }
+
+        var secondary = SolidColor(Application.Current.Resources["TextSecondaryBrush"]);
+
+        NavItem Make(string tag, RadioButton item, Border bar, FontIcon icon, TextBlock text)
+        {
+            var background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+            var foreground = new SolidColorBrush(secondary);
+            item.Background = background;
+            icon.Foreground = foreground;
+            text.Foreground = foreground;
+            // 显隐完全交给 scaleX，这里把 XAML 里的 Opacity=0 打开。
+            bar.Opacity = 1;
+            return new NavItem
+            {
+                Tag = tag,
+                Item = item,
+                Bar = bar,
+                Background = background,
+                Foreground = foreground,
+            };
+        }
+
+        _navItems = new[]
+        {
+            Make("general", NavGeneral, NavGeneralBar, NavGeneralIcon, NavGeneralText),
+            Make("appearance", NavAppearance, NavAppearanceBar, NavAppearanceIcon, NavAppearanceText),
+            Make("reminders", NavReminders, NavRemindersBar, NavRemindersIcon, NavRemindersText),
+            Make("calendar", NavCalendar, NavCalendarBar, NavCalendarIcon, NavCalendarText),
+            Make("sticky", NavSticky, NavStickyBar, NavStickyIcon, NavStickyText),
+        };
+
+        return _navItems;
     }
 
     private string CurrentNavTag() =>
@@ -955,6 +1120,10 @@ public sealed partial class SettingsWindow : Window
         _settings.Current.CustomAccentColor = hex;
         _settings.Save();
         App.ApplyAccentColor(hex);
+        // 触发 WinUI 原生控件（ToggleSwitch / Slider / AccentButton）重新解析 ThemeResource。
+        var prevTheme = Root.RequestedTheme;
+        Root.RequestedTheme = prevTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
+        Root.RequestedTheme = prevTheme;
         BuildAccentSwatches();
         _settingsChanged();
     }
@@ -1780,6 +1949,7 @@ public sealed partial class SettingsWindow : Window
 
         _settings.Current.CalendarScrollMonthHintMode = Math.Clamp(CalendarScrollMonthHintBox.SelectedIndex, 0, 2);
         _settings.Save();
+        _settingsChanged();
     }
 
     private void UpdatePlaceSourceVisibility()

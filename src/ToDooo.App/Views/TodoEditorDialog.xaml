@@ -165,7 +165,7 @@
             Grid.Row="1"
             Padding="0,2,0,4"
             VerticalScrollBarVisibility="Auto"
-            VerticalScrollMode="Auto">
+            VerticalScrollMode="Auto" ZoomMode="Disabled">
             <StackPanel Spacing="10">
 
                 <!--  主卡片：标签色竖条 + 标题 / 截止 / 重复  -->

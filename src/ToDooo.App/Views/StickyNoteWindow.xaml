@@ -40,7 +40,8 @@
                                     x:Name="ContentElement"
                                     Padding="{TemplateBinding Padding}"
                                     HorizontalScrollBarVisibility="Disabled"
-                                    VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}" />
+                                    VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                    ZoomMode="Disabled" />
                                 <TextBlock
                                     x:Name="PlaceholderTextContentPresenter"
                                     Margin="{TemplateBinding Padding}"

@@ -329,26 +329,16 @@ public sealed partial class CalendarWindow : UserControl
     private void ShowScrollMonthHint()
     {
         var mode = _settings?.Current.CalendarScrollMonthHintMode ?? 1;
-        if (_viewMode != CalendarViewMode.Month || mode <= 0)
+        // 仅 mode == 1 使用滚动时的顶部胶囊；mode >= 2 为随各月日历滚动的背景水印。
+        if (_viewMode != CalendarViewMode.Month || mode != 1)
         {
             return;
         }
 
-        var showPill = mode == 1;
-        var showWatermark = mode == 2;
-
-        if (showPill && ScrollMonthHintPill is not null && ScrollMonthHintText is not null)
+        if (ScrollMonthHintPill is not null && ScrollMonthHintText is not null)
         {
             ScrollMonthHintText.Text = $"{_month:yyyy 年 M 月}";
             ScrollMonthHintPill.Visibility = Visibility.Visible;
-        }
-
-        if (showWatermark && ScrollMonthWatermark is not null &&
-            ScrollMonthWatermarkMonth is not null && ScrollMonthWatermarkYear is not null)
-        {
-            ScrollMonthWatermarkMonth.Text = $"{_month.Month}";
-            ScrollMonthWatermarkYear.Text = $"{_month.Year}";
-            ScrollMonthWatermark.Visibility = Visibility.Visible;
         }
 
         if (_scrollMonthHintTimer is null)
@@ -361,11 +351,6 @@ public sealed partial class CalendarWindow : UserControl
                 if (ScrollMonthHintPill is not null)
                 {
                     ScrollMonthHintPill.Visibility = Visibility.Collapsed;
-                }
-
-                if (ScrollMonthWatermark is not null)
-                {
-                    ScrollMonthWatermark.Visibility = Visibility.Collapsed;
                 }
             };
         }
@@ -1353,7 +1338,80 @@ public sealed partial class CalendarWindow : UserControl
             }
         }
 
+        var watermarkLayer = new Grid { IsHitTestVisible = false };
+
+        void RebuildMonthWatermarks()
+        {
+            watermarkLayer.Children.Clear();
+            if ((_settings?.Current.CalendarScrollMonthHintMode ?? 1) < 2)
+            {
+                return;
+            }
+
+            // 按每行周四归属的年月，算出每个月覆盖的起止行，把大数字直接印在各自月份的网格底层。
+            var spans = new Dictionary<(int Year, int Month), (int First, int Last)>();
+            for (var w = 0; w < _monthLoadedWeeks; w++)
+            {
+                var rep = _monthGridStart.AddDays(w * 7 + 3);
+                var key = (rep.Year, rep.Month);
+                if (spans.TryGetValue(key, out var span))
+                {
+                    spans[key] = (span.First, w);
+                }
+                else
+                {
+                    spans[key] = (w, w);
+                }
+            }
+
+            var textBrush = (Brush)Application.Current.Resources["TextPrimaryBrush"];
+            foreach (var ((year, month), (first, last)) in spans)
+            {
+                var top = first * _monthRowStride;
+                var height = Math.Max(rowHeight, (last - first + 1) * _monthRowStride - rowSpacing);
+                var box = new Grid
+                {
+                    Height = height,
+                    Margin = new Thickness(0, top, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    IsHitTestVisible = false,
+                };
+                var label = new StackPanel
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Opacity = 0.09,
+                    Spacing = -14,
+                    IsHitTestVisible = false,
+                };
+                label.Children.Add(new TextBlock
+                {
+                    Text = $"{month}",
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    FontSize = 128,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    Foreground = textBrush,
+                });
+                label.Children.Add(new TextBlock
+                {
+                    Text = $"{year}",
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    FontSize = 22,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = textBrush,
+                });
+                box.Children.Add(label);
+                watermarkLayer.Children.Add(box);
+            }
+        }
+
         AppendWeeks(0, _monthLoadedWeeks, dated);
+        RebuildMonthWatermarks();
+
+        var monthScrollRoot = new Grid();
+        monthScrollRoot.Children.Add(watermarkLayer);
+        monthScrollRoot.Children.Add(monthGrid);
 
         var scroll = new ScrollViewer
         {
@@ -1361,7 +1419,10 @@ public sealed partial class CalendarWindow : UserControl
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
-            Content = monthGrid,
+            // ScrollViewer 的 ZoomMode 默认是 Enabled，Ctrl+滚轮或触控板双指会整块放大，
+            // 看着就像字号忽大忽小；日历只需要滚动，不需要缩放。
+            ZoomMode = ZoomMode.Disabled,
+            Content = monthScrollRoot,
         };
         _activeScroll = scroll;
         _activeScrollReady = false;
@@ -1413,7 +1474,6 @@ public sealed partial class CalendarWindow : UserControl
                 MonthTitle.Text = FormatHeaderTitle();
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(MonthTitle, MonthTitle.Text);
                 UpdateSelectionVisuals();
-                ShowScrollMonthHint();
                 // 滚到已同步窗口之外时防抖触发动态补拉，不要求用户手动点同步。
                 if (_syncedRangeEnd == DateTime.MinValue ||
                     _month < _syncedRangeStart.AddMonths(1) ||
@@ -1422,6 +1482,8 @@ public sealed partial class CalendarWindow : UserControl
                     ScheduleScrollSync();
                 }
             }
+
+            ShowScrollMonthHint();
 
             if (args.IsIntermediate || extendQueued)
             {
@@ -1445,6 +1507,7 @@ public sealed partial class CalendarWindow : UserControl
                     LoadCachedEvents();
                     var currentDated = BuildDatedLookup();
                     AppendWeeks(startIdx, 6, currentDated);
+                    RebuildMonthWatermarks();
                     UpdateSelectionVisuals();
                 });
                 return;
@@ -1467,6 +1530,7 @@ public sealed partial class CalendarWindow : UserControl
                     LoadCachedEvents();
                     var currentDated = BuildDatedLookup();
                     PrependWeeks(6, currentDated);
+                    RebuildMonthWatermarks();
                     UpdateSelectionVisuals();
                     _suppressScrollSync = true;
                     scroll.ChangeView(null, oldOffset + 6 * _monthRowStride, null, disableAnimation: true);
@@ -1687,6 +1751,7 @@ public sealed partial class CalendarWindow : UserControl
         var scroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            ZoomMode = ZoomMode.Disabled,
             Content = stream,
         };
         _activeScroll = scroll;

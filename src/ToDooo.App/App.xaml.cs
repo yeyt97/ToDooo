@@ -208,43 +208,118 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// 把主题强调色写进 AccentBrush / AccentGradientBrush 这两个共享实例：
-    /// customHex 为空或无效时跟随系统强调色；就地改颜色而不是换资源，
-    /// 已经引用它们的控件会跟着变，不用重启。
+    /// 把主题强调色写进 AccentBrush / AccentGradientBrush 以及 WinUI 原生控件的
+    /// SystemAccentColor / AccentFillColor* / ToggleSwitch / Slider / Button 资源：
+    /// customHex 为空或无效时跟随系统强调色；就地改颜色，不用重启。
     /// </summary>
     public static void ApplyAccentColor(string? customHex = null)
     {
         Windows.UI.Color accent;
-        Windows.UI.Color light;
+        Windows.UI.Color light1;
+        Windows.UI.Color light2;
+        Windows.UI.Color light3;
+        Windows.UI.Color dark1;
+        Windows.UI.Color dark2;
+        Windows.UI.Color dark3;
 
         if (TryParseHexColor(customHex, out var custom))
         {
             accent = custom;
-            light = Windows.UI.Color.FromArgb(
-                255,
-                (byte)Math.Clamp((int)Math.Round(custom.R + (255 - custom.R) * 0.35), 0, 255),
-                (byte)Math.Clamp((int)Math.Round(custom.G + (255 - custom.G) * 0.35), 0, 255),
-                (byte)Math.Clamp((int)Math.Round(custom.B + (255 - custom.B) * 0.35), 0, 255));
+            light1 = BlendColor(custom, Microsoft.UI.Colors.White, 0.18);
+            light2 = BlendColor(custom, Microsoft.UI.Colors.White, 0.35);
+            light3 = BlendColor(custom, Microsoft.UI.Colors.White, 0.55);
+            dark1 = BlendColor(custom, Microsoft.UI.Colors.Black, 0.15);
+            dark2 = BlendColor(custom, Microsoft.UI.Colors.Black, 0.30);
+            dark3 = BlendColor(custom, Microsoft.UI.Colors.Black, 0.45);
         }
         else
         {
             var ui = new Windows.UI.ViewManagement.UISettings();
             accent = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
-            light = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight2);
+            light1 = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight1);
+            light2 = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight2);
+            light3 = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight3);
+            dark1 = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentDark1);
+            dark2 = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentDark2);
+            dark3 = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentDark3);
         }
 
-        if (Application.Current.Resources["AccentBrush"] is Microsoft.UI.Xaml.Media.SolidColorBrush brush)
+        var res = Application.Current.Resources;
+        if (res["AccentBrush"] is Microsoft.UI.Xaml.Media.SolidColorBrush brush)
         {
             brush.Color = accent;
         }
 
-        if (Application.Current.Resources["AccentGradientBrush"] is Microsoft.UI.Xaml.Media.LinearGradientBrush gradient &&
+        if (res["AccentGradientBrush"] is Microsoft.UI.Xaml.Media.LinearGradientBrush gradient &&
             gradient.GradientStops.Count >= 2)
         {
-            gradient.GradientStops[0].Color = light;
+            gradient.GradientStops[0].Color = light2;
             gradient.GradientStops[1].Color = accent;
         }
+
+        res["SystemAccentColor"] = accent;
+        res["SystemAccentColorLight1"] = light1;
+        res["SystemAccentColorLight2"] = light2;
+        res["SystemAccentColorLight3"] = light3;
+        res["SystemAccentColorDark1"] = dark1;
+        res["SystemAccentColorDark2"] = dark2;
+        res["SystemAccentColorDark3"] = dark3;
+
+        SetResourceBrush(res, "SystemControlHighlightAccentBrush", accent);
+        SetResourceBrush(res, "AccentFillColorDefaultBrush", accent);
+        SetResourceBrush(res, "AccentFillColorSecondaryBrush", WithAlpha(accent, 0xE6));
+        SetResourceBrush(res, "AccentFillColorTertiaryBrush", WithAlpha(accent, 0xCC));
+        SetResourceBrush(res, "AccentTextFillColorPrimaryBrush", light2);
+        SetResourceBrush(res, "AccentTextFillColorSecondaryBrush", light3);
+        SetResourceBrush(res, "AccentTextFillColorTertiaryBrush", light1);
+
+        SetResourceBrush(res, "ToggleSwitchFillOn", accent);
+        SetResourceBrush(res, "ToggleSwitchFillOnPointerOver", light1);
+        SetResourceBrush(res, "ToggleSwitchFillOnPressed", dark1);
+        SetResourceBrush(res, "ToggleSwitchStrokeOn", accent);
+        SetResourceBrush(res, "ToggleSwitchStrokeOnPointerOver", light1);
+        SetResourceBrush(res, "ToggleSwitchStrokeOnPressed", dark1);
+
+        SetResourceBrush(res, "SliderTrackValueFill", accent);
+        SetResourceBrush(res, "SliderTrackValueFillPointerOver", light1);
+        SetResourceBrush(res, "SliderTrackValueFillPressed", dark1);
+        SetResourceBrush(res, "SliderThumbBackground", accent);
+        SetResourceBrush(res, "SliderThumbBackgroundPointerOver", light1);
+        SetResourceBrush(res, "SliderThumbBackgroundPressed", dark1);
+
+        SetResourceBrush(res, "AccentButtonBackground", accent);
+        SetResourceBrush(res, "AccentButtonBackgroundPointerOver", light1);
+        SetResourceBrush(res, "AccentButtonBackgroundPressed", dark1);
+
+        SetResourceBrush(res, "CheckBoxCheckBackgroundFillChecked", accent);
+        SetResourceBrush(res, "CheckBoxCheckBackgroundFillCheckedPointerOver", light1);
+        SetResourceBrush(res, "CheckBoxCheckBackgroundFillCheckedPressed", dark1);
+        SetResourceBrush(res, "CheckBoxCheckBackgroundStrokeChecked", accent);
+        SetResourceBrush(res, "CheckBoxCheckBackgroundStrokeCheckedPointerOver", light1);
+        SetResourceBrush(res, "CheckBoxCheckBackgroundStrokeCheckedPressed", dark1);
     }
+
+    private static void SetResourceBrush(ResourceDictionary res, string key, Windows.UI.Color color)
+    {
+        if (res.ContainsKey(key) && res[key] is Microsoft.UI.Xaml.Media.SolidColorBrush existing)
+        {
+            existing.Color = color;
+        }
+        else
+        {
+            res[key] = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
+        }
+    }
+
+    private static Windows.UI.Color WithAlpha(Windows.UI.Color c, byte alpha) =>
+        Windows.UI.Color.FromArgb(alpha, c.R, c.G, c.B);
+
+    private static Windows.UI.Color BlendColor(Windows.UI.Color from, Windows.UI.Color to, double amount) =>
+        Windows.UI.Color.FromArgb(
+            255,
+            (byte)Math.Clamp((int)Math.Round(from.R + (to.R - from.R) * amount), 0, 255),
+            (byte)Math.Clamp((int)Math.Round(from.G + (to.G - from.G) * amount), 0, 255),
+            (byte)Math.Clamp((int)Math.Round(from.B + (to.B - from.B) * amount), 0, 255));
 
     public static bool TryParseHexColor(string? hex, out Windows.UI.Color color)
     {

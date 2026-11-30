@@ -35,6 +35,19 @@ public sealed partial class StickyNoteWindow : Window
     private SystemBackdropConfiguration? _backdropConfig;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _saveTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _statusTimer;
+
+    // 鼠标移开自动变淡：延迟计时器管「离开多久才淡」，_fadeTimer 管淡入淡出的补间。
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _leaveFadeTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _fadeTimer;
+    private double? _fadeTarget;
+    private double _fadeStartOpacity;
+    private long _fadeStartTicks;
+
+    /// <summary>当前的淡化比例（1 = 常显，0.25 = 淡出），毛玻璃浓淡跟着它一起算。</summary>
+    private double _fadeScale = 1.0;
+
+    private const double FadedOpacity = 0.25;
+    private const int FadeDurationMs = 200;
     private bool _dirty;
     private bool _closing;
 
@@ -89,9 +102,12 @@ public sealed partial class StickyNoteWindow : Window
         EditorBox.Text = _note.Content ?? string.Empty;
         UpdateWordCount();
 
-        Activated += (_, e) =>
-            HeaderBar.Opacity = e.WindowActivationState == WindowActivationState.Deactivated ? 0.45 : 1.0;
-        HeaderBar.PointerEntered += (_, _) => HeaderBar.Opacity = 1.0;
+        // 顶栏图标不随窗口失焦变淡：便签常年挂在桌面上，一失焦就灰一片反而更花。
+        HeaderBar.Opacity = 1.0;
+
+        // 移开变淡跟待办/日历共用设置页里的那一个开关和延迟秒数。
+        Root.PointerEntered += Root_PointerEntered;
+        Root.PointerExited += Root_PointerExited;
 
         _appWindow.Changed += AppWindow_Changed;
         Closed += StickyNoteWindow_Closed;
@@ -115,6 +131,31 @@ public sealed partial class StickyNoteWindow : Window
         }
 
         ApplyVisualTheme();
+        CancelHidingIfPinned();
+    }
+
+    /// <summary>钉住的便签不参与自动隐藏：撤销待发的淡化，并立刻恢复常显。</summary>
+    private void CancelHidingIfPinned()
+    {
+        if (!_note.Pinned)
+        {
+            return;
+        }
+
+        CancelLeaveFade();
+        AnimateNoteOpacity(1.0);
+    }
+
+    /// <summary>设置页改了「鼠标移开时变淡」后立即生效：关掉就把已经淡下去的便签拉回常显。</summary>
+    public void RefreshAutoHideState()
+    {
+        if (_settings.Current.AutoHide)
+        {
+            return;
+        }
+
+        CancelLeaveFade();
+        AnimateNoteOpacity(1.0);
     }
 
     public void FocusEditor()
@@ -246,6 +287,131 @@ public sealed partial class StickyNoteWindow : Window
         }
     }
 
+    private void ApplyAcrylicTint(double scale)
+    {
+        if (_acrylic is null)
+        {
+            return;
+        }
+
+        var dark = Appearance.IsDark((ThemeMode)_settings.Current.ThemeMode);
+        var tintOpacity = (float)Math.Clamp(_settings.Current.StickyOpacity, 0.1, 1.0);
+        // 深色下留一点底，不然淡出时字会和桌面糊成一片。
+        var effectiveTint = (dark ? Math.Max(tintOpacity, 0.24f) : tintOpacity)
+            * (float)Math.Clamp(scale, 0.15, 1.0);
+
+        _acrylic.TintOpacity = Math.Max(effectiveTint, dark ? 0.05f : 0.04f);
+        _acrylic.LuminosityOpacity = Math.Clamp(
+            (dark ? 0.08f : 0.16f) + effectiveTint * 0.85f,
+            dark ? 0.15f : 0.25f,
+            0.96f);
+    }
+
+    private void Root_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        CancelLeaveFade();
+        AnimateNoteOpacity(1.0);
+    }
+
+    private void Root_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        // 拖拽中指针会临时离开窗口，收起/关闭时也不该再变淡；钉住的便签同样不淡。
+        if (!_settings.Current.AutoHide || _note.Pinned || _dragging || _isCollapsed || _closing)
+        {
+            return;
+        }
+
+        var delay = Math.Clamp(_settings.Current.AutoHideDelaySeconds, 0, 600);
+        if (delay == 0)
+        {
+            AnimateNoteOpacity(FadedOpacity);
+            return;
+        }
+
+        ScheduleLeaveFade(TimeSpan.FromSeconds(delay));
+    }
+
+    private void ScheduleLeaveFade(TimeSpan delay)
+    {
+        CancelLeaveFade();
+        _leaveFadeTimer = DispatcherQueue.CreateTimer();
+        _leaveFadeTimer.Interval = delay;
+        _leaveFadeTimer.IsRepeating = false;
+        _leaveFadeTimer.Tick += (timer, _) =>
+        {
+            timer.Stop();
+            _leaveFadeTimer = null;
+            // 鼠标回来时 Root_PointerEntered 会取消这个计时器，能走到这里说明确实离开满 N 秒。
+            if (_settings.Current.AutoHide && !_note.Pinned && !_dragging && !_isCollapsed && !_closing)
+            {
+                AnimateNoteOpacity(FadedOpacity);
+            }
+        };
+        _leaveFadeTimer.Start();
+    }
+
+    private void CancelLeaveFade()
+    {
+        if (_leaveFadeTimer is null)
+        {
+            return;
+        }
+
+        _leaveFadeTimer.Stop();
+        _leaveFadeTimer = null;
+    }
+
+    private void AnimateNoteOpacity(double target)
+    {
+        var alreadyInside = _fadeTarget is { } current
+            ? Math.Abs(current - target) < 0.01
+            : Math.Abs(Root.Opacity - target) < 0.01;
+        if (alreadyInside)
+        {
+            return;
+        }
+
+        _fadeTarget = target;
+        _fadeStartOpacity = Root.Opacity;
+        _fadeStartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        // 便签的底色是毛玻璃，只改 XAML 层透明度会留下半透明的彩色块，所以两者一起补间。
+        _fadeTimer ??= DispatcherQueue.CreateTimer();
+        _fadeTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _fadeTimer.IsRepeating = true;
+        _fadeTimer.Tick -= FadeTimer_Tick;
+        _fadeTimer.Tick += FadeTimer_Tick;
+        _fadeTimer.Start();
+    }
+
+    private void FadeTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_fadeTarget is not { } target)
+        {
+            sender.Stop();
+            return;
+        }
+
+        var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _fadeStartTicks) * 1000.0
+            / System.Diagnostics.Stopwatch.Frequency;
+        var t = Math.Clamp(elapsedMs / FadeDurationMs, 0.0, 1.0);
+        var eased = 1.0 - Math.Pow(1.0 - t, 3);
+        ApplyNoteOpacity(_fadeStartOpacity + (target - _fadeStartOpacity) * eased);
+
+        if (t >= 1.0)
+        {
+            sender.Stop();
+            ApplyNoteOpacity(target);
+        }
+    }
+
+    private void ApplyNoteOpacity(double value)
+    {
+        _fadeScale = Math.Clamp(value, 0.0, 1.0);
+        Root.Opacity = _fadeScale;
+        ApplyAcrylicTint(_fadeScale);
+    }
+
     private void ApplyVisualTheme()
     {
         var dark = Appearance.IsDark((ThemeMode)_settings.Current.ThemeMode);
@@ -255,9 +421,6 @@ public sealed partial class StickyNoteWindow : Window
         if (_settings.Current.StickyAcrylicEnabled && DesktopAcrylicController.IsSupported())
         {
             var tint = Color.FromArgb(255, surfaceColor.R, surfaceColor.G, surfaceColor.B);
-            var tintOpacity = (float)Math.Clamp(_settings.Current.StickyOpacity, 0.1, 1.0);
-            var effectiveTint = dark ? Math.Max(tintOpacity, 0.24f) : tintOpacity;
-            var luminosity = Math.Clamp((dark ? 0.08f : 0.16f) + effectiveTint * 0.85f, dark ? 0.15f : 0.25f, 0.96f);
 
             if (_acrylic is null)
             {
@@ -278,8 +441,7 @@ public sealed partial class StickyNoteWindow : Window
 
             _acrylic.TintColor = tint;
             _acrylic.FallbackColor = tint;
-            _acrylic.TintOpacity = effectiveTint;
-            _acrylic.LuminosityOpacity = luminosity;
+            ApplyAcrylicTint(_fadeScale);
 
             SurfaceBorder.Background = new SolidColorBrush(Colors.Transparent);
         }
@@ -406,6 +568,7 @@ public sealed partial class StickyNoteWindow : Window
         }
 
         ApplyVisualTheme();
+        CancelHidingIfPinned();
         _store.SaveMeta();
     }
 

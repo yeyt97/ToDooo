@@ -718,7 +718,6 @@
                                                     LostFocus="SubtaskAddBox_LostFocus"
                                                     TextCompositionStarted="AddTextBox_TextCompositionStarted"
                                                     TextCompositionEnded="AddTextBox_TextCompositionEnded"
-                                                    PlaceholderText="添加子任务，回车确认"
                                                     Style="{StaticResource AddTextBoxStyle}" />
                                                 <Button
                                                     Grid.Column="2"

@@ -50,8 +50,8 @@ public sealed class AppSettings
     public bool CalendarOpenOnStartup { get; set; }
 
     /// <summary>
-    /// 月视图滚动时的月份提示样式：
-    /// 0 = 关闭；1 = 顶部胶囊（默认）；2 = 背景大水印。
+    /// 月视图的月份提示样式：
+    /// 0 = 关闭；1 = 顶部胶囊（默认）；2 = 背景水印（随各月日历滚动）。
     /// </summary>
     public int CalendarScrollMonthHintMode { get; set; } = 1;
 

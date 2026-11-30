@@ -109,7 +109,7 @@
 
             <ScrollViewer
                 Grid.Row="1"
-                VerticalScrollBarVisibility="Auto">
+                VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
                 <Grid>
                     <StackPanel x:Name="ListPanel" Spacing="6" />
                     <TextBlock

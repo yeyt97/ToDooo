@@ -995,56 +995,79 @@ public sealed partial class CalendarWindow
             }
         }
 
+        // 本地删除在第一个 await 之前就做完了，所以先刷界面、先弹撤销条；连 iCloud 的
+        // 那一下（几秒）扔到后台，不再让删除手感等网络。
+        var push = isRecurring && !deleteSeries
+            ? _calendarSync.DeleteOccurrenceAsync(evt)
+            : _calendarSync.DeleteEventAsync(evt);
+
+        LoadCachedEvents();
+        Refresh();
+
+        // 浮窗撤销模式下，单次日程给一次撤销机会。
+        if (!isRecurring && !confirmSingle)
+        {
+            var snapshot = evt;
+            ShowCalendarUndo($"已删除「{snapshot.Summary}」", async () =>
+            {
+                // 撤销得等后台那次删除落地，否则刚重建就被 DELETE 掉。
+                await WaitQuietlyAsync(push);
+                try
+                {
+                    await _calendarSync.CreateEventAsync(
+                        snapshot.CalendarHref,
+                        snapshot.Summary,
+                        snapshot.StartAt,
+                        snapshot.EndAt ?? snapshot.StartAt.AddMinutes(30),
+                        snapshot.IsAllDay,
+                        snapshot.Location,
+                        snapshot.Notes);
+                    LoadCachedEvents();
+                    Refresh();
+                }
+                catch (Exception exception)
+                {
+                    App.LogException(exception);
+                    await ShowMessageAsync("撤销失败", "删除已经同步到服务器，没能恢复这条日程。");
+                }
+            });
+        }
+
+        _ = TrackPushAsync(push);
+    }
+
+    /// <summary>等一个后台任务结束，不关心它的结果。</summary>
+    private static async Task WaitQuietlyAsync(Task task)
+    {
         try
         {
-            if (isRecurring && !deleteSeries)
-            {
-                await _calendarSync.DeleteOccurrenceAsync(evt);
-            }
-            else
-            {
-                await _calendarSync.DeleteEventAsync(evt);
-            }
+            await task;
+        }
+        catch
+        {
+            // 失败已经由 TrackPushAsync 提示过，撤销流程只管往下走。
+        }
+    }
 
-            LoadCachedEvents();
-            Refresh();
-
-            // 浮窗撤销模式下，单次日程给一次撤销机会。
-            if (!isRecurring && !confirmSingle)
-            {
-                var snapshot = evt;
-                ShowCalendarUndo($"已删除「{snapshot.Summary}」", async () =>
-                {
-                    try
-                    {
-                        await _calendarSync.CreateEventAsync(
-                            snapshot.CalendarHref,
-                            snapshot.Summary,
-                            snapshot.StartAt,
-                            snapshot.EndAt ?? snapshot.StartAt.AddMinutes(30),
-                            snapshot.IsAllDay,
-                            snapshot.Location,
-                            snapshot.Notes);
-                        LoadCachedEvents();
-                        Refresh();
-                    }
-                    catch (Exception exception)
-                    {
-                        App.LogException(exception);
-                        await ShowMessageAsync("撤销失败", "删除已经同步到服务器，没能恢复这条日程。");
-                    }
-                });
-            }
+    /// <summary>后台补删的收尾：失败就点亮同步待办提示，不打断用户。</summary>
+    private async Task TrackPushAsync(Task push)
+    {
+        try
+        {
+            await push;
         }
         catch (CalDavPendingException pending)
         {
-            LoadCachedEvents();
-            Refresh();
             UpdateSyncPendingIndicator(pending.Message);
         }
         catch (CalDavException exception)
         {
-            await ShowMessageAsync("删除失败", exception.Message);
+            UpdateSyncPendingIndicator(exception.Message);
+        }
+        catch (Exception exception)
+        {
+            App.LogException(exception);
+            UpdateSyncPendingIndicator("云端删除未完成，稍后会自动重试。");
         }
     }
 

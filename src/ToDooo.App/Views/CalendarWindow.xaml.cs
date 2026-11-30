@@ -29,7 +29,9 @@ public sealed partial class CalendarWindow : UserControl
     private const int MinLogicalHeight = 440;
 
     /// <summary>侧栏与日历之间那条竖向分隔条占的宽度。</summary>
-    private const double DrawerSplitterWidth = 10;
+    // 11 而不是 10：里面那根 3px 的手柄居中后左右各 4px，
+    // 都是整数；10 的话偏移 3.5px 会被布局取整成 4/3，看着就偏了。
+    private const double DrawerSplitterWidth = 11;
 
     /// <summary>拖动分隔条时侧栏和日历各自的最小宽度（DIP）。</summary>
     private const double MinDrawerDragWidth = 200;
@@ -702,6 +704,8 @@ public sealed partial class CalendarWindow : UserControl
     /// <summary>详情抽屉固定在日历左侧：展开时窗口保持左缘不动、向右变宽，不会带动整窗平移。</summary>
     private void ApplyDrawerColumnWidths(double width)
     {
+        // 一律取整：小数列宽会让分隔条和日历卡片分别取整，手柄看起来就不居中了。
+        width = width > 0 ? Math.Round(width) : 0;
         var drawer = new GridLength(width);
         var calendar = _calendarWidthDuringDrawerResize is { } widthDuringResize
             ? new GridLength(widthDuringResize)

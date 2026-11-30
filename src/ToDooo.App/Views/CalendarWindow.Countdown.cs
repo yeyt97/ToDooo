@@ -140,7 +140,10 @@ public sealed partial class CalendarWindow
 
         var delta = e.GetCurrentPoint(BodyGrid).Position.X - _sideSplitterStartX;
         var maxLeft = Math.Max(MinDrawerDragWidth, available - MinCalendarDragWidth);
-        var width = Math.Clamp(_sideSplitterStartWidth + delta, MinDrawerDragWidth, maxLeft);
+
+        // 取整到整像素：列宽带小数时，分隔条和右边的日历卡片会各自按自己的方式取整，
+        // 手柄看着就会往一边偏。整列都是整数宽度时，两侧留白才是严格相等的。
+        var width = Math.Round(Math.Clamp(_sideSplitterStartWidth + delta, MinDrawerDragWidth, maxLeft));
 
         LeftColumn.Width = new GridLength(width);
         RightColumn.Width = new GridLength(1, GridUnitType.Star);
@@ -167,7 +170,7 @@ public sealed partial class CalendarWindow
             return;
         }
 
-        _savedDrawerLogicalWidth = width;
+        _savedDrawerLogicalWidth = Math.Round(width);
         if (_settings is not null)
         {
             _settings.Current.CalendarDrawerWidth = Math.Round(width);

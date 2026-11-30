@@ -281,7 +281,7 @@
             Padding="12,0,12,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="LeftColumn" Width="260" />
-                <ColumnDefinition x:Name="SideSplitterColumn" Width="10" />
+                <ColumnDefinition x:Name="SideSplitterColumn" Width="11" />
                 <ColumnDefinition x:Name="RightColumn" Width="*" />
             </Grid.ColumnDefinitions>
 

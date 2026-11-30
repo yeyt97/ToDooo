@@ -40,8 +40,8 @@ public class IcsCalendarTests
         Assert.Equal("abc-123", evt.Uid);
         Assert.Equal("团队周会", evt.Summary);
         Assert.Equal("会议室 A", evt.Location);
-        Assert.Equal(new DateTime(2026, 11, 23, 9, 0, 0), evt.Start);
-        Assert.Equal(new DateTime(2026, 11, 23, 10, 0, 0), evt.End);
+        Assert.Equal(LocalTime.FromShanghai(2026, 11, 23, 9), evt.Start);
+        Assert.Equal(LocalTime.FromShanghai(2026, 11, 23, 10), evt.End);
         Assert.Equal(TimeSpan.FromHours(1), evt.Duration);
         Assert.False(evt.IsAllDay);
     }
@@ -529,9 +529,9 @@ public class CalendarSyncExpandTests
             new DateTime(2026, 12, 1));
 
         Assert.Equal(5, events.Count);
-        var moved = events.Single(e => e.StartAt == new DateTime(2026, 11, 9, 14, 0, 0));
+        var moved = events.Single(e => e.StartAt == LocalTime.FromShanghai(2026, 11, 9, 14));
         Assert.Equal("周会（改到下午）", moved.Summary);
-        Assert.DoesNotContain(events, e => e.StartAt == new DateTime(2026, 11, 9, 9, 0, 0));
+        Assert.DoesNotContain(events, e => e.StartAt == LocalTime.FromShanghai(2026, 11, 9, 9));
     }
 
     [Fact]
@@ -665,7 +665,7 @@ public class CalendarRepositoryTests
                 Ics = master,
             });
 
-            var excluded = IcsCalendar.AddExclusion(master, new DateTime(2026, 11, 16, 9, 0, 0));
+            var excluded = IcsCalendar.AddExclusion(master, LocalTime.FromShanghai(2026, 11, 16, 9));
             repo.UpsertMaster(new RawCalendarItem
             {
                 CalendarHref = "/c/",
@@ -676,7 +676,7 @@ public class CalendarRepositoryTests
             var events = sync.LoadEvents(new DateTime(2026, 11, 1), new DateTime(2026, 12, 1));
 
             Assert.Equal(4, events.Count);
-            Assert.DoesNotContain(events, e => e.StartAt == new DateTime(2026, 11, 16, 9, 0, 0));
+            Assert.DoesNotContain(events, e => e.StartAt == LocalTime.FromShanghai(2026, 11, 16, 9));
         }
         finally
         {
@@ -702,14 +702,14 @@ public class CalendarRepositoryTests
         var patched = IcsCalendar.UpsertOccurrence(
             master,
             "weekly",
-            new DateTime(2026, 11, 9, 9, 0, 0),
-            new DateTime(2026, 11, 9, 10, 0, 0),
+            LocalTime.FromShanghai(2026, 11, 9, 9),
+            LocalTime.FromShanghai(2026, 11, 9, 10),
             allDay: false,
             new CalendarSyncService.CalendarEventDraft
             {
                 Summary = "周会（改到下午）",
-                Start = new DateTime(2026, 11, 9, 14, 0, 0),
-                End = new DateTime(2026, 11, 9, 15, 0, 0),
+                Start = LocalTime.FromShanghai(2026, 11, 9, 14),
+                End = LocalTime.FromShanghai(2026, 11, 9, 15),
             });
 
         var events = CalendarSyncService.ExpandItems(
@@ -726,10 +726,10 @@ public class CalendarRepositoryTests
             new DateTime(2026, 12, 1));
 
         Assert.Equal(5, events.Count);
-        Assert.Contains(events, e => e.StartAt == new DateTime(2026, 11, 2, 9, 0, 0));
-        Assert.Contains(events, e => e.StartAt == new DateTime(2026, 11, 9, 14, 0, 0));
-        Assert.Contains(events, e => e.StartAt == new DateTime(2026, 11, 30, 9, 0, 0));
-        Assert.DoesNotContain(events, e => e.StartAt == new DateTime(2026, 11, 9, 9, 0, 0));
+        Assert.Contains(events, e => e.StartAt == LocalTime.FromShanghai(2026, 11, 2, 9));
+        Assert.Contains(events, e => e.StartAt == LocalTime.FromShanghai(2026, 11, 9, 14));
+        Assert.Contains(events, e => e.StartAt == LocalTime.FromShanghai(2026, 11, 30, 9));
+        Assert.DoesNotContain(events, e => e.StartAt == LocalTime.FromShanghai(2026, 11, 9, 9));
     }
 
     [Fact]

@@ -351,13 +351,12 @@ public sealed partial class CalendarWindow : UserControl
     /// <summary>最大化按钮是切换式的：图标与提示跟着窗口状态走。</summary>
     public void SetMaximizedVisual(bool maximized)
     {
-        if (MaximizeSquareShape is null || RestoreShape is null)
+        if (MaximizeCalendarIcon is null)
         {
             return;
         }
 
-        MaximizeSquareShape.Visibility = maximized ? Visibility.Collapsed : Visibility.Visible;
-        RestoreShape.Visibility = maximized ? Visibility.Visible : Visibility.Collapsed;
+        MaximizeCalendarIcon.Glyph = maximized ? "\uE923" : "\uE922";
         var label = maximized ? "还原" : "最大化";
         AutomationProperties.SetName(MaximizeCalendarButton, label);
         ToolTipService.SetToolTip(MaximizeCalendarButton, label);

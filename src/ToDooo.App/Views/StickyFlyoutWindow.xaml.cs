@@ -454,13 +454,29 @@ public sealed partial class StickyFlyoutWindow : Window
         Grid.SetColumn(textStack, 1);
         rootGrid.Children.Add(textStack);
 
-        var swatchBrush = new SolidColorBrush(palette.Swatch);
-        var (toggleHost, setToggleState) = BuildPillSwitch(
-            isOpen,
-            swatchBrush,
-            onToggled: isOn => _onSetNoteVisible(note, isOn));
-        Grid.SetColumn(toggleHost, 2);
-        rootGrid.Children.Add(toggleHost);
+        // 和设置页用同一个 WinUI 开关，不再手绘滑块。
+        var visibilityToggle = new ToggleSwitch
+        {
+            IsOn = isOpen,
+            MinWidth = 0,
+            OnContent = null,
+            OffContent = null,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(visibilityToggle, $"显示便签：{note.Title}");
+        ToolTipService.SetToolTip(visibilityToggle, isOpen ? "隐藏便签" : "显示便签");
+        visibilityToggle.Toggled += (_, _) =>
+        {
+            var show = visibilityToggle.IsOn;
+            ToolTipService.SetToolTip(visibilityToggle, show ? "隐藏便签" : "显示便签");
+            if (show != _isNoteOpen(note.Id))
+            {
+                _onSetNoteVisible(note, show);
+            }
+        };
+        Grid.SetColumn(visibilityToggle, 2);
+        rootGrid.Children.Add(visibilityToggle);
 
         var contextMenu = new MenuFlyout();
         var pinItem = new MenuFlyoutItem
@@ -517,100 +533,24 @@ public sealed partial class StickyFlyoutWindow : Window
         card.PointerExited += (_, _) => card.Background = cardBg;
         card.PointerPressed += (_, e) =>
         {
+            // 开关的点击只切换可见性，不触发卡片的「打开便签」。
+            for (var source = e.OriginalSource as DependencyObject; source is not null && source != card;
+                source = VisualTreeHelper.GetParent(source))
+            {
+                if (source == visibilityToggle)
+                {
+                    return;
+                }
+            }
+
             if (Helpers.WindowDragHelper.IsPrimaryPointerPressed(card, e))
             {
                 _onBringToFront(note);
-                setToggleState(true);
+                visibilityToggle.IsOn = _isNoteOpen(note.Id);
             }
         };
 
         return card;
-    }
-
-    private static (Border Host, Action<bool> SetState) BuildPillSwitch(
-        bool initialOn,
-        SolidColorBrush onBrush,
-        Action<bool> onToggled)
-    {
-        var isOn = initialOn;
-        var offBg = new SolidColorBrush(Color.FromArgb(40, 128, 128, 128));
-        var offBorder = new SolidColorBrush(Color.FromArgb(95, 140, 140, 140));
-        var thumbTransform = new TranslateTransform { X = initialOn ? 14 : 0 };
-
-        var thumb = new Border
-        {
-            Width = 12,
-            Height = 12,
-            CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Colors.White),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(3, 0, 0, 0),
-            RenderTransform = thumbTransform,
-        };
-
-        var track = new Border
-        {
-            Tag = onBrush,
-            Width = 34,
-            Height = 18,
-            CornerRadius = new CornerRadius(9),
-            Background = initialOn ? onBrush : offBg,
-            BorderBrush = initialOn ? onBrush : offBorder,
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(4, 0, 2, 0),
-            Child = thumb,
-        };
-        ToolTipService.SetToolTip(track, initialOn ? "隐藏便签" : "显示便签");
-
-        void ApplyVisual(bool state, bool animate)
-        {
-            isOn = state;
-            track.Background = state ? onBrush : offBg;
-            track.BorderBrush = state ? onBrush : offBorder;
-            ToolTipService.SetToolTip(track, state ? "隐藏便签" : "显示便签");
-            var targetX = state ? 14.0 : 0.0;
-            if (!animate)
-            {
-                thumbTransform.X = targetX;
-                return;
-            }
-
-            var anim = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
-            {
-                To = targetX,
-                Duration = new Duration(TimeSpan.FromMilliseconds(120)),
-                EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase
-                {
-                    EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut,
-                },
-            };
-            var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(anim, thumbTransform);
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim, "X");
-            sb.Children.Add(anim);
-            sb.Begin();
-        }
-
-        track.PointerPressed += (_, pe) =>
-        {
-            if (Helpers.WindowDragHelper.IsPrimaryPointerPressed(track, pe))
-            {
-                pe.Handled = true;
-                ApplyVisual(!isOn, animate: true);
-                onToggled(isOn);
-            }
-        };
-
-        return (track, state =>
-        {
-            if (isOn != state)
-            {
-                ApplyVisual(state, animate: true);
-            }
-        });
     }
 
     private void ShowUndoBanner(StickyNote snapshot, bool wasOpen)
@@ -1258,10 +1198,6 @@ public sealed partial class StickyFlyoutWindow : Window
                 if (elem is Border { Tag: "StickyColorBar" } bar)
                 {
                     bar.Background = swatchBrush;
-                }
-                else if (elem is Border { Tag: SolidColorBrush existingBrush })
-                {
-                    existingBrush.Color = palette.Swatch;
                 }
             }
 

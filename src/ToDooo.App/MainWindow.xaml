@@ -144,15 +144,7 @@
                         Click="MinimizeWindow_Click"
                         Style="{StaticResource FlatIconButtonStyle}"
                         ToolTipService.ToolTip="最小化">
-                        <Path
-                            Width="10"
-                            Height="10"
-                            Data="M 0.8,5 L 8.6,5"
-                            Stretch="None"
-                            Stroke="{ThemeResource TextPrimaryBrush}"
-                            StrokeEndLineCap="Round"
-                            StrokeStartLineCap="Round"
-                            StrokeThickness="1.1" />
+                        <FontIcon Glyph="&#xE921;" FontSize="11" />
                     </Button>
                     <Button
                         x:Name="CloseWindowButton"
@@ -161,15 +153,7 @@
                         Click="CloseWindow_Click"
                         Style="{StaticResource FlatIconButtonStyle}"
                         ToolTipService.ToolTip="关闭到托盘">
-                        <Path
-                            Width="9"
-                            Height="9"
-                            Data="M 0.6,0.6 L 8.4,8.4 M 8.4,0.6 L 0.6,8.4"
-                            Stretch="None"
-                            Stroke="{ThemeResource TextPrimaryBrush}"
-                            StrokeEndLineCap="Round"
-                            StrokeStartLineCap="Round"
-                            StrokeThickness="1.1" />
+                        <FontIcon Glyph="&#xE8BB;" FontSize="11" />
                     </Button>
                 </Grid>
 

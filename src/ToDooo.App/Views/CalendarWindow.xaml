@@ -215,15 +215,7 @@
                     Click="MinimizeCalendar_Click"
                     Style="{StaticResource FlatIconButtonStyle}"
                     ToolTipService.ToolTip="最小化">
-                    <Path
-                        Width="10"
-                        Height="10"
-                        Data="M 0.8,5 L 8.6,5"
-                        Stretch="None"
-                        Stroke="{ThemeResource TextPrimaryBrush}"
-                        StrokeEndLineCap="Round"
-                        StrokeStartLineCap="Round"
-                        StrokeThickness="1.1" />
+                    <FontIcon Glyph="&#xE921;" FontSize="11" />
                 </Button>
                 <Button
                     x:Name="MaximizeCalendarButton"
@@ -231,46 +223,15 @@
                     Click="MaximizeCalendar_Click"
                     Style="{StaticResource FlatIconButtonStyle}"
                     ToolTipService.ToolTip="最大化">
-                    <Grid
-                        x:Name="MaximizeCalendarIcon"
-                        Width="10"
-                        Height="10">
-                        <!--  最大化：2px 圆角方框，和下面那个叉用同一套线宽画出  -->
-                        <Rectangle
-                            x:Name="MaximizeSquareShape"
-                            Width="8.5"
-                            Height="8.5"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            RadiusX="2"
-                            RadiusY="2"
-                            Stroke="{ThemeResource TextPrimaryBrush}"
-                            StrokeThickness="1.1" />
-                        <!--  还原：两个叠起来的方框  -->
-                        <Path
-                            x:Name="RestoreShape"
-                            Data="M 2.5,0.5 H 9 V 6.5 M 0.5,3.5 H 6.5 V 9.5 H 0.5 Z"
-                            Stroke="{ThemeResource TextPrimaryBrush}"
-                            StrokeEndLineCap="Round"
-                            StrokeStartLineCap="Round"
-                            StrokeThickness="1.1"
-                            Visibility="Collapsed" />
-                    </Grid>
+                    <FontIcon x:Name="MaximizeCalendarIcon" Glyph="&#xE922;" FontSize="11" />
                 </Button>
                 <Button
                     x:Name="CloseCalendarButton"
-                    AutomationProperties.Name="关闭日窗"
+                    AutomationProperties.Name="关闭日历"
                     Click="CloseCalendar_Click"
-                    Style="{StaticResource FlatIconButtonStyle}">
-                    <Path
-                        Width="9"
-                        Height="9"
-                        Data="M 0.6,0.6 L 8.4,8.4 M 8.4,0.6 L 0.6,8.4"
-                        Stretch="None"
-                        Stroke="{ThemeResource TextPrimaryBrush}"
-                        StrokeEndLineCap="Round"
-                        StrokeStartLineCap="Round"
-                        StrokeThickness="1.1" />
+                    Style="{StaticResource FlatIconButtonStyle}"
+                    ToolTipService.ToolTip="关闭日历">
+                    <FontIcon Glyph="&#xE8BB;" FontSize="11" />
                 </Button>
             </StackPanel>
         </Grid>

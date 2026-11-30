@@ -719,9 +719,6 @@ public sealed partial class MainWindow : Window
     /// <summary>关窗时日历还开着：记一下，从托盘/任务栏回来时再展开。</summary>
     private bool _calendarHiddenWithWindow;
 
-    /// <summary>最小化时日历一起最小化了：回来时把它一起叫醒。</summary>
-    private bool _calendarMinimizedWithWindow;
-
     private void MinimizeWindow_Click(object sender, RoutedEventArgs e) => MinimizeToTaskbar();
 
     private void CloseWindow_Click(object sender, RoutedEventArgs e) => HideToTray();
@@ -729,6 +726,7 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// 最小化：待办窗平时是工具窗（不进任务栏也不进 Alt+Tab），最小化前先借一个任务栏位置，
     /// 否则点下去就再也找不回来了。和日历窗同一套做法。
+    /// 日历是独立的窗口，最小化待办不动它。
     /// </summary>
     private void MinimizeToTaskbar()
     {
@@ -737,7 +735,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        MinimizeCompanionCalendar();
         SetTaskbarPresence(true);
         presenter.Minimize();
     }
@@ -754,9 +751,10 @@ public sealed partial class MainWindow : Window
         SavePosition();
         WindowCloak.Cancel(_hwnd, reveal: false);
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
+        SetTaskbarPresence(false);
     }
 
-    /// <summary>最小化/收进托盘时，日历跟着一起收；不一起收的话它会孤零零留在屏幕上。</summary>
+    /// <summary>收进托盘时，日历跟着一起藏；不藏的话屏幕上会剩一个没有主的日历窗。</summary>
     private void HideCompanionCalendar()
     {
         if (!_calendarExpanded || _calendarHostWindow is null)
@@ -765,36 +763,13 @@ public sealed partial class MainWindow : Window
         }
 
         _calendarHiddenWithWindow = true;
-        _calendarMinimizedWithWindow = false;
         _calendarHostWindow.HideImmediate();
         _calendarExpanded = false;
         UpdateCalendarButtonVisual();
     }
 
-    /// <summary>
-    /// 最小化时日历一起最小化（不是隐藏）：两个窗口各自保留自己的任务栏项，
-    /// 否则先最小化的那个会被后最小化的顺手清掉，任务栏里只剩一个。
-    /// </summary>
-    private void MinimizeCompanionCalendar()
-    {
-        if (_calendarHostWindow is null)
-        {
-            return;
-        }
-
-        _calendarHiddenWithWindow = false;
-        _calendarMinimizedWithWindow = true;
-        _calendarHostWindow.MinimizeToTaskbar();
-    }
     private void RestoreCompanionCalendar()
     {
-        if (_calendarMinimizedWithWindow)
-        {
-            _calendarMinimizedWithWindow = false;
-            _calendarHostWindow?.RestoreFromTaskbar();
-            return;
-        }
-
         if (!_calendarHiddenWithWindow)
         {
             return;
@@ -829,7 +804,13 @@ public sealed partial class MainWindow : Window
 
         NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
 
-        // 任务栏只在显示状态变化时重排按钮，借一次 hide/show 让它刷新。
+        if (!desired)
+        {
+            TaskbarTab.Remove(_hwnd);
+            return;
+        }
+
+        // 仅在进入最小化之前刷新窗口可见性，让任务栏识别新的窗口样式。
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
     }
@@ -1021,15 +1002,17 @@ public sealed partial class MainWindow : Window
                     break;
                 }
 
-                // 从任务栏点回来：把借来的任务栏位置还掉，日历也一起叫醒。
+                // 从任务栏点回来：只把待办自己的任务栏位置还掉。
                 if (_taskbarPresence)
                 {
-                    _dispatcher.TryEnqueue(() => SetTaskbarPresence(false));
-                }
-
-                if (_calendarMinimizedWithWindow)
-                {
-                    _dispatcher.TryEnqueue(RestoreCompanionCalendar);
+                    _dispatcher.TryEnqueue(() =>
+                    {
+                        // 等系统完成还原与激活；如果期间再次最小化或收进托盘，就不重新显示窗口。
+                        if (!_exiting && !NativeMethods.IsIconic(_hwnd) && NativeMethods.IsWindowVisible(_hwnd))
+                        {
+                            SetTaskbarPresence(false);
+                        }
+                    });
                 }
 
                 break;

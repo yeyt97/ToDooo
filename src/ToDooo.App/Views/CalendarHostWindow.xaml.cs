@@ -432,7 +432,13 @@ public sealed partial class CalendarHostWindow : Window
             var sizeType = (int)(wParam.ToInt64() & 0xFFFF);
             if (sizeType != NativeMethods.SIZE_MINIMIZED)
             {
-                DispatcherQueue.TryEnqueue(() => SetTaskbarPresence(false));
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_forceClosing && !NativeMethods.IsIconic(_hwnd) && NativeMethods.IsWindowVisible(_hwnd))
+                    {
+                        SetTaskbarPresence(false);
+                    }
+                });
             }
         }
 
@@ -467,24 +473,6 @@ public sealed partial class CalendarHostWindow : Window
         presenter.Minimize();
     }
 
-    /// <summary>
-    /// 待办窗最小化时连带调用：日历自己也最小化，并且保留自己的任务栏项。
-    /// 之前这里是直接 HideImmediate（还顺手把任务栏项收掉），两个窗口先后最小化时
-    /// 先最小化那个的任务栏项就被挤掉了。
-    /// </summary>
-    public void MinimizeToTaskbar() => MinimizeCalendar();
-
-    /// <summary>待办窗还原时连带调用：和从任务栏点回来走同一套收尾。</summary>
-    public void RestoreFromTaskbar()
-    {
-        if (_appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
-        {
-            presenter.Restore();
-        }
-
-        SetTaskbarPresence(false);
-    }
-
     /// <summary>工具窗默认不进任务栏；只在最小化期间显示。</summary>
     private void SetTaskbarPresence(bool desired)
     {
@@ -510,19 +498,21 @@ public sealed partial class CalendarHostWindow : Window
 
         NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
 
-        // 任务栏只在这种「显示状态变化」时才重排按钮：借一次 hide/show 让它刷新，
-        // 最小化时用 SW_SHOWMINNOACTIVE，避免顺手把窗口拉回来。
+        if (!desired)
+        {
+            TaskbarTab.Remove(_hwnd);
+            return;
+        }
+
+        // 仅在进入最小化之前刷新窗口可见性，让任务栏识别新的窗口样式。
+        var showCommand = NativeMethods.IsIconic(_hwnd)
+            ? NativeMethods.SW_SHOWMINNOACTIVE
+            : NativeMethods.SW_SHOWNOACTIVATE;
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
-        NativeMethods.ShowWindow(
-            _hwnd, _taskbarPresence && IsMinimizedVisual
-                ? NativeMethods.SW_SHOWMINNOACTIVE
-                : NativeMethods.SW_SHOWNOACTIVATE);
+        NativeMethods.ShowWindow(_hwnd, showCommand);
     }
 
     private bool _taskbarPresence;
-
-    private bool IsMinimizedVisual =>
-        _appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
 
     private void MaximizeToWorkArea()
     {

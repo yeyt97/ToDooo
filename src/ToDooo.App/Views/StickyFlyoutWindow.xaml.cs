@@ -133,20 +133,30 @@ public sealed partial class StickyFlyoutWindow : Window
 
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState == WindowActivationState.Deactivated)
+            if (e.WindowActivationState != WindowActivationState.Deactivated)
             {
-                CleanupDragOverlay();
+                return;
+            }
 
-                // 焦点是被便签按钮抢走的：先别收，等按钮的 Click 决定开合，
-                // 否则按钮读到的已经是「已收起」，再点一下就会重新展开，看着像刷新。
-                if (_isToggleClick())
+            // 点便签按钮时交给 Click 决定开合；在失焦当下判断，避免鼠标稍后移开。
+            var toggleClick = _isToggleClick();
+            // 不能在失活通知中同步 Hide：待办窗还在接收激活，隐藏会再次触发
+            // Windows 的前台选择，有可能把焦点交给后面的其他应用。
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!NativeMethods.IsWindow(_hwnd) || !_appWindow.IsVisible ||
+                    NativeMethods.GetForegroundWindow() == _hwnd)
                 {
                     return;
                 }
 
-                _lastAutoHideUtc = DateTime.UtcNow;
-                _appWindow.Hide();
-            }
+                CleanupDragOverlay();
+                if (!toggleClick)
+                {
+                    _lastAutoHideUtc = DateTime.UtcNow;
+                    _appWindow.Hide();
+                }
+            });
         };
 
         Closed += (_, _) =>

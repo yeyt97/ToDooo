@@ -43,6 +43,10 @@ public static class Bind
     public static Visibility VisibleWhen(bool condition) =>
         condition ? Visibility.Visible : Visibility.Collapsed;
 
+    public static string SubtaskHoverGlyph(bool expanded) => expanded ? "\uE70E" : "\uE70D";
+
+    public static string SubtaskToggleName(bool expanded) => expanded ? "收起子任务" : "展开子任务";
+
 
     /// <summary>颜色标签总开关。关掉后卡片上不再画色条；由主窗口在设置变化时同步。</summary>
     public static bool ColorTagsVisible { get; set; } = true;

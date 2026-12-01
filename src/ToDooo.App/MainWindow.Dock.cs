@@ -145,9 +145,6 @@ public sealed partial class MainWindow : Window
         var source = e.OriginalSource as DependencyObject;
         _pressOnSubtask = IsInsideSubtask(source);
 
-        // 输入框一失去焦点就落盘：点到框外的第一下先提交，这一下也不再触发折叠/展开。
-        _pressWhileEditing = _subtaskAddBox is not null;
-
         if (_subtaskAddBox is { } addBox &&
             !IsInsideTagged(source, "SubtaskAddBox") &&
             !IsInsideTagged(source, "SubtaskAddCheck") &&
@@ -189,8 +186,13 @@ public sealed partial class MainWindow : Window
                 : _resizeCalStartRect.Left - _resizeStartRect.Right;
         }
 
+        if (!Root.CapturePointer(e.Pointer))
+        {
+            _resizeCalAttached = false;
+            return;
+        }
+
         _resizeHit = hit;
-        Root.CapturePointer(e.Pointer);
         UpdateResizeCursor(local);
         e.Handled = true;
     }
@@ -333,7 +335,7 @@ public sealed partial class MainWindow : Window
         const double edge = 8;
         var left = point.X < edge;
         var right = point.X > Root.ActualWidth - edge;
-        var top = point.Y < edge;
+        var top = point.Y < TopResizeStrip.Height;
         var bottom = point.Y > Root.ActualHeight - edge;
 
         return (left, right, top, bottom) switch

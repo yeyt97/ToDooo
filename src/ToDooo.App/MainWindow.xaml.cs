@@ -72,6 +72,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ThemePalette.ApplyTextControlPalette(Root.Resources);
         ViewModel.Load();
+        RestoreExpandedSubtasks();
         if (Enum.IsDefined(typeof(TodoFilter), _settings.Current.DefaultTab))
         {
             ViewModel.SetFilter((TodoFilter)_settings.Current.DefaultTab);
@@ -249,15 +250,13 @@ public sealed partial class MainWindow : Window
 
     public void ShowFromTray()
     {
-        // 远程桌面连接、拔掉外接屏之后，窗口可能留在已经消失的那块屏的坐标上：
-        // 显示是“显示”了，但人看不见，点托盘也像没反应。唤出前先把窗口拉回可见区域。
-        EnsureOnVisibleDisplay();
-
-        // 可能是从任务栏最小化状态点回来的，SW_SHOW 叫不醒最小化的窗口。
+        // 先还原再检查显示器，最小化时的坐标并不是窗口还原后的位置。
         if (NativeMethods.IsIconic(_hwnd))
         {
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_RESTORE);
         }
+
+        EnsureOnVisibleDisplay();
 
         if (!NativeMethods.IsWindowVisible(_hwnd))
         {
@@ -286,7 +285,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void EnsureOnVisibleDisplay()
     {
-        if (_hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
+        if (_hwnd == IntPtr.Zero || NativeMethods.IsIconic(_hwnd) ||
+            !NativeMethods.GetWindowRect(_hwnd, out var rect))
         {
             return;
         }
@@ -561,7 +561,7 @@ public sealed partial class MainWindow : Window
 
     private void SavePosition()
     {
-        if (!_started)
+        if (!_started || NativeMethods.IsIconic(_hwnd))
         {
             return;
         }
@@ -810,6 +810,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (NativeMethods.IsIconic(_hwnd))
+        {
+            TaskbarTab.PromoteMinimizedWindow(_hwnd);
+            return;
+        }
+
         // 仅在进入最小化之前刷新窗口可见性，让任务栏识别新的窗口样式。
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
@@ -990,32 +996,32 @@ public sealed partial class MainWindow : Window
                 {
                     // WA_INACTIVE = 0：真正的窗口级失焦（点了别的程序、桌面）。
                     // XAML 的 LostFocus 在这种场景下不触发，只能在这里补一次草稿提交。
-                    _dispatcher.TryEnqueue(() => CommitAddDraft());
+                    _dispatcher.TryEnqueue(() =>
+                    {
+                        CommitAddDraft();
+                        Helpers.InlineTitleEditor.CommitActive();
+                    });
                 }
 
                 break;
 
             case NativeMethods.WM_SIZE:
-                if (wParam.ToInt64() == NativeMethods.SIZE_MINIMIZED)
-                {
-                    // 最小化期间任务栏里已经能看到它，这里不再强行还原。
-                    break;
-                }
-
-                // 从任务栏点回来：只把待办自己的任务栏位置还掉。
-                if (_taskbarPresence)
+            {
+                var minimized = wParam.ToInt64() == NativeMethods.SIZE_MINIMIZED;
+                // 有些系统快捷键直接改变窗口状态，不经过 SC_MINIMIZE。
+                if (_taskbarPresence != minimized)
                 {
                     _dispatcher.TryEnqueue(() =>
                     {
-                        // 等系统完成还原与激活；如果期间再次最小化或收进托盘，就不重新显示窗口。
-                        if (!_exiting && !NativeMethods.IsIconic(_hwnd) && NativeMethods.IsWindowVisible(_hwnd))
+                        if (!_exiting && NativeMethods.IsIconic(_hwnd) == minimized && NativeMethods.IsWindowVisible(_hwnd))
                         {
-                            SetTaskbarPresence(false);
+                            SetTaskbarPresence(minimized);
                         }
                     });
                 }
 
                 break;
+            }
 
             case NativeMethods.WM_NCCALCSIZE:
                 // 保留系统缩放边框（可以拖边 resize），但让客户区铺满整个窗口，
@@ -1038,7 +1044,8 @@ public sealed partial class MainWindow : Window
                 var changed = false;
 
                 // 最小尺寸：避免缩到内容被压坏，与 XAML Root 的 MinWidth/MinHeight 保持一致。
-                if ((pos.flags & NativeMethods.SWP_NOSIZE) == 0 && pos.cx > 0 && pos.cy > 0)
+                if (!NativeMethods.IsIconic(hWnd) &&
+                    (pos.flags & NativeMethods.SWP_NOSIZE) == 0 && pos.cx > 0 && pos.cy > 0)
                 {
                     var scale = NativeMethods.GetDpiForWindow(_hwnd) / 96.0;
                     var minWidth = (int)Math.Round(360 * scale);
@@ -1122,6 +1129,12 @@ public sealed partial class MainWindow : Window
 
     private void DragRegion_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        // 缩放边缘优先，触摸拖动也不能先捕获指针。
+        if (EdgeHit(e.GetCurrentPoint(Root).Position) != 0)
+        {
+            return;
+        }
+
         if (WindowDragHelper.TryBeginTouchDrag(_hwnd, Root, (UIElement)sender, e))
         {
             _attachedFollowers.Clear();
@@ -1129,12 +1142,6 @@ public sealed partial class MainWindow : Window
         }
 
         if (!WindowDragHelper.IsPrimaryPointerPressed((UIElement)sender, e))
-        {
-            return;
-        }
-
-        // 顶边 8px 留给缩放，别当成拖动窗口。
-        if (e.GetCurrentPoint(Root).Position.Y < 8)
         {
             return;
         }

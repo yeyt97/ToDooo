@@ -93,6 +93,7 @@ public sealed partial class CalendarHostWindow : Window
         _drawerStateRestored = true;
         CalendarPane.ApplySavedDrawerState(_settings.Current.CalendarDetailsCollapsed);
         _drawerStateRestored = false;
+        CalendarPane.HostAppWindow = _appWindow;
         CalendarPane.IsHostTopmost = () =>
             (NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64()
                 & NativeMethods.WS_EX_TOPMOST) != 0;
@@ -411,7 +412,7 @@ public sealed partial class CalendarHostWindow : Window
                 return IntPtr.Zero;
             }
 
-            if (command == NativeMethods.SC_RESTORE && _manualMaximized)
+            if (command == NativeMethods.SC_RESTORE && _manualMaximized && !NativeMethods.IsIconic(hWnd))
             {
                 // 只有「从我们自己最大化」的还原才拦；从任务栏点回来的还原交给系统默认处理。
                 RestoreFromMaximize();
@@ -427,16 +428,16 @@ public sealed partial class CalendarHostWindow : Window
 
         // 还原时不光要退出最小化，还要把任务栏位置还掉。AppWindow.Changed 对这种窗口
         // 不会报 presenter 变化（只在尺寸变化时来一次），所以直接听 WM_SIZE。
-        if (msg == NativeMethods.WM_SIZE && _taskbarPresence)
+        if (msg == NativeMethods.WM_SIZE)
         {
-            var sizeType = (int)(wParam.ToInt64() & 0xFFFF);
-            if (sizeType != NativeMethods.SIZE_MINIMIZED)
+            var minimized = wParam.ToInt64() == NativeMethods.SIZE_MINIMIZED;
+            if (_taskbarPresence != minimized)
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!_forceClosing && !NativeMethods.IsIconic(_hwnd) && NativeMethods.IsWindowVisible(_hwnd))
+                    if (!_forceClosing && NativeMethods.IsIconic(_hwnd) == minimized && NativeMethods.IsWindowVisible(_hwnd))
                     {
-                        SetTaskbarPresence(false);
+                        SetTaskbarPresence(minimized);
                     }
                 });
             }
@@ -504,12 +505,15 @@ public sealed partial class CalendarHostWindow : Window
             return;
         }
 
+        if (NativeMethods.IsIconic(_hwnd))
+        {
+            TaskbarTab.PromoteMinimizedWindow(_hwnd);
+            return;
+        }
+
         // 仅在进入最小化之前刷新窗口可见性，让任务栏识别新的窗口样式。
-        var showCommand = NativeMethods.IsIconic(_hwnd)
-            ? NativeMethods.SW_SHOWMINNOACTIVE
-            : NativeMethods.SW_SHOWNOACTIVATE;
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
-        NativeMethods.ShowWindow(_hwnd, showCommand);
+        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
     }
 
     private bool _taskbarPresence;
@@ -597,7 +601,8 @@ public sealed partial class CalendarHostWindow : Window
     public void SaveCalendarPosition()
     {
         // 最大化时的坐标是整屏工作区，记下来会让下次一开窗就铺满。
-        if (_manualMaximized || _hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
+        if (_manualMaximized || _hwnd == IntPtr.Zero || NativeMethods.IsIconic(_hwnd) ||
+            !NativeMethods.GetWindowRect(_hwnd, out var rect))
         {
             return;
         }
@@ -624,7 +629,8 @@ public sealed partial class CalendarHostWindow : Window
     public void SaveCalendarSize()
     {
         // 最大化尺寸不写进设置，否则还原后再开窗就是满屏。
-        if (_manualMaximized || _hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
+        if (_manualMaximized || _hwnd == IntPtr.Zero || NativeMethods.IsIconic(_hwnd) ||
+            !NativeMethods.GetWindowRect(_hwnd, out var rect))
         {
             return;
         }

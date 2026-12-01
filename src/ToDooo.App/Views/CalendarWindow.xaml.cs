@@ -117,6 +117,7 @@ public sealed partial class CalendarWindow : UserControl
 
     /// <summary>宿主窗口是否处于置顶（贴边停靠时是）。日程弹窗要跟着置顶，否则会被日历盖住。</summary>
     public Func<bool>? IsHostTopmost { get; set; }
+    public Microsoft.UI.Windowing.AppWindow? HostAppWindow { get; set; }
 
     public bool IsRightPanelCollapsed => _rightPanelCollapsed;
 
@@ -643,7 +644,7 @@ public sealed partial class CalendarWindow : UserControl
         }
 
         var dialog = new CalendarEventDialog(_settings, _calendarSync, date, initialEndDate: endDate);
-        dialog.ShowOver(null, topmost: IsHostTopmost?.Invoke() == true);
+        dialog.ShowOver(HostAppWindow, topmost: IsHostTopmost?.Invoke() == true);
         var created = await dialog.Result;
         if (!created || dialog.Draft is not { } draft || dialog.TargetCalendarHref is not { } href)
         {
@@ -1114,7 +1115,9 @@ public sealed partial class CalendarWindow : UserControl
         }
     }
 
-    public void Refresh()
+    public void Refresh() => RefreshCalendar(keepSelectionVisible: false);
+
+    private void RefreshCalendar(bool keepSelectionVisible)
     {
         var viewModel = _viewModel;
         if (viewModel is null || _settings is null)
@@ -1168,11 +1171,11 @@ public sealed partial class CalendarWindow : UserControl
 
         if (_viewMode == CalendarViewMode.Day)
         {
-            BuildDayAgendaCells(dated);
+            BuildDayAgendaCells(dated, keepSelectionVisible);
         }
         else
         {
-            BuildMonthCells(dated);
+            BuildMonthCells(dated, keepSelectionVisible);
         }
 
         _builtViewMode = _viewMode;
@@ -1254,8 +1257,9 @@ public sealed partial class CalendarWindow : UserControl
         public string FullTitle => Subtask is null ? Parent.Title : $"{Parent.Title} › {Subtask.Title}";
     }
 
-    private void BuildMonthCells(Dictionary<DateTime, List<CalendarEntry>> dated)
+    private void BuildMonthCells(Dictionary<DateTime, List<CalendarEntry>> dated, bool keepSelectionVisible)
     {
+        var oldRowStride = _monthRowStride;
         DaysGrid.Children.Clear();
         DaysGrid.RowDefinitions.Clear();
         DaysGrid.ColumnDefinitions.Clear();
@@ -1284,6 +1288,8 @@ public sealed partial class CalendarWindow : UserControl
         _monthRowStride = rowHeight + rowSpacing;
 
         var keepExistingBuffer = _pendingJumpDate is null
+            && (!keepSelectionVisible || (_selected >= _monthGridStart &&
+                (_selected - _monthGridStart).TotalDays < _monthLoadedWeeks * 7))
             && _builtViewMode == CalendarViewMode.Month
             && _monthLoadedWeeks >= 12
             && _monthLoadedWeeks <= 24
@@ -1292,7 +1298,7 @@ public sealed partial class CalendarWindow : UserControl
 
         if (!keepExistingBuffer)
         {
-            var anchor = _pendingJumpDate ?? _month;
+            var anchor = _pendingJumpDate ?? (keepSelectionVisible ? _selected : _month);
             _monthGridStart = CalendarMonthWindow.GridStartFor(anchor, FirstDayOfWeek());
             _monthLoadedWeeks = CalendarMonthWindow.DefaultWeeks;
             _restoreScrollOffset = null;
@@ -1504,7 +1510,14 @@ public sealed partial class CalendarWindow : UserControl
 
         var targetWeek = WeekStart(_month);
         var targetRow = Math.Clamp((int)Math.Round((targetWeek - _monthGridStart).TotalDays / 7.0), 0, Math.Max(0, _monthLoadedWeeks - 6));
-        var initialOffset = _restoreScrollOffset ?? (targetRow * _monthRowStride);
+        // Keep the same week (and fractional position within it) when row heights change.
+        var initialOffset = _restoreScrollOffset is { } savedOffset && oldRowStride > 0
+            ? savedOffset / oldRowStride * _monthRowStride
+            : targetRow * _monthRowStride;
+        var selectedRow = (int)((WeekStart(_selected) - _monthGridStart).TotalDays / 7);
+        var revealSelection = keepSelectionVisible && _pendingJumpDate is null &&
+            selectedRow >= 0 && selectedRow < _monthLoadedWeeks;
+        var selectedRowTop = selectedRow * _monthRowStride;
         _restoreScrollOffset = null;
 
         var initialApplied = false;
@@ -1512,14 +1525,18 @@ public sealed partial class CalendarWindow : UserControl
 
         scroll.LayoutUpdated += (_, _) =>
         {
-            if (initialApplied || scroll.ExtentHeight <= 0 || scroll.ViewportHeight <= 0)
+            if (initialApplied || !ReferenceEquals(_activeScroll, scroll) ||
+                scroll.ExtentHeight <= 0 || scroll.ViewportHeight <= 0)
             {
                 return;
             }
 
             initialApplied = true;
             _suppressScrollSync = true;
-            scroll.ChangeView(null, Math.Clamp(initialOffset, 0, scroll.ScrollableHeight), null, true);
+            var offset = revealSelection
+                ? OffsetToReveal(initialOffset, selectedRowTop, rowHeight, scroll.ViewportHeight)
+                : initialOffset;
+            scroll.ChangeView(null, Math.Clamp(offset, 0, scroll.ScrollableHeight), null, true);
             DispatcherQueue.TryEnqueue(() =>
             {
                 _suppressScrollSync = false;
@@ -1626,7 +1643,14 @@ public sealed partial class CalendarWindow : UserControl
                 .ThenBy(entry => entry.Title)
                 .ToList());
 
-    private void BuildDayAgendaCells(Dictionary<DateTime, List<CalendarEntry>> dated)
+    private static double OffsetToReveal(double offset, double top, double height, double viewport)
+    {
+        // If a card is taller than the viewport, keep at least its date header visible.
+        var visibleHeight = Math.Min(height, viewport);
+        return Math.Clamp(offset, top - (viewport - visibleHeight), top);
+    }
+
+    private void BuildDayAgendaCells(Dictionary<DateTime, List<CalendarEntry>> dated, bool keepSelectionVisible)
     {
         DaysGrid.Children.Clear();
         DaysGrid.RowDefinitions.Clear();
@@ -1839,21 +1863,25 @@ public sealed partial class CalendarWindow : UserControl
 
         scroll.LayoutUpdated += (_, _) =>
         {
-            if (initialApplied || scroll.ExtentHeight <= 0 || scroll.ViewportHeight <= 0)
+            if (initialApplied || !ReferenceEquals(_activeScroll, scroll) ||
+                scroll.ExtentHeight <= 0 || scroll.ViewportHeight <= 0)
             {
                 return;
             }
 
             initialApplied = true;
             _suppressScrollSync = true;
-            if (savedOffset is { } offset)
-            {
-                scroll.ChangeView(null, Math.Clamp(offset, 0, scroll.ScrollableHeight), null, true);
-            }
-            else if (scrollTarget is not null)
+            if (scrollTarget is not null && (keepSelectionVisible || savedOffset is null))
             {
                 var pt = scrollTarget.TransformToVisual(stream).TransformPoint(new Windows.Foundation.Point(0, 0));
-                scroll.ChangeView(null, Math.Clamp(pt.Y, 0, scroll.ScrollableHeight), null, true);
+                var targetOffset = savedOffset is { } previous
+                    ? OffsetToReveal(previous, pt.Y, scrollTarget.ActualHeight, scroll.ViewportHeight)
+                    : pt.Y;
+                scroll.ChangeView(null, Math.Clamp(targetOffset, 0, scroll.ScrollableHeight), null, true);
+            }
+            else if (savedOffset is { } offset)
+            {
+                scroll.ChangeView(null, Math.Clamp(offset, 0, scroll.ScrollableHeight), null, true);
             }
 
             DispatcherQueue.TryEnqueue(() =>
@@ -2013,6 +2041,7 @@ public sealed partial class CalendarWindow : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"],
         };
+        EnableTitleDoubleClick(title, () => EditEventAsync(evt));
         Grid.SetColumn(title, column + 1);
         grid.Children.Add(title);
 
@@ -2155,6 +2184,7 @@ public sealed partial class CalendarWindow : UserControl
                 ? Windows.UI.Text.TextDecorations.Strikethrough
                 : Windows.UI.Text.TextDecorations.None,
         };
+        EnableEntryTitleEditing(title, entry);
         textStack.Children.Add(title);
 
         if (entry.Subtask is not null)
@@ -2351,7 +2381,7 @@ public sealed partial class CalendarWindow : UserControl
             Padding = isSelected ? new Thickness(4, 3, 4, 3) : new Thickness(5, 4, 5, 4),
             BorderThickness = new Thickness(isSelected ? 2 : 1),
             Background = GetCellBackground(isSelected, inMonth),
-            BorderBrush = GetCellBorderBrush(isSelected, inMonth),
+            BorderBrush = GetCellBorderBrush(isSelected),
             Opacity = inMonth || isSelected ? 1 : 0.62,
             Child = content,
             AllowDrop = true,
@@ -2407,6 +2437,7 @@ public sealed partial class CalendarWindow : UserControl
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         content.Children.Add(stripeBar);
+        EnableTitleDoubleClick(text, () => EditEventAsync(bar.Event));
         Grid.SetColumn(text, 1);
         content.Children.Add(text);
 
@@ -2965,7 +2996,7 @@ public sealed partial class CalendarWindow : UserControl
             cell.Background = inDragRange && rangeFill is not null
                 ? rangeFill
                 : GetCellBackground(isSelected, inScope);
-            cell.BorderBrush = GetCellBorderBrush(highlighted, inScope);
+            cell.BorderBrush = GetCellBorderBrush(highlighted);
             cell.BorderThickness = new Thickness(highlighted ? 2 : 1);
             cell.Padding = highlighted ? new Thickness(4, 3, 4, 3) : new Thickness(5, 4, 5, 4);
             cell.Opacity = inScope || highlighted ? 1 : 0.62;
@@ -2986,7 +3017,7 @@ public sealed partial class CalendarWindow : UserControl
         (Brush)Application.Current.Resources[
             selected ? "SegmentSelectedBrush" : inMonth ? "ItemCardBrush" : "TransparentBrush"];
 
-    private static Brush GetCellBorderBrush(bool selected, bool inMonth)
+    private static Brush GetCellBorderBrush(bool selected)
     {
         if (selected && Application.Current.Resources["AccentBrush"] is SolidColorBrush accent)
         {
@@ -2994,7 +3025,8 @@ public sealed partial class CalendarWindow : UserControl
             return new SolidColorBrush(Color.FromArgb(0xCC, c.R, c.G, c.B));
         }
 
-        return (Brush)Application.Current.Resources[inMonth ? "ItemCardStrokeBrush" : "TransparentBrush"];
+        // Adjacent-month dates keep an outline too; the cell's existing opacity makes it subtler.
+        return (Brush)Application.Current.Resources["LayerStrokeBrush"];
     }
 
     /// <summary>
@@ -3028,6 +3060,7 @@ public sealed partial class CalendarWindow : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"],
         };
+        EnableTitleDoubleClick(title, () => EditEventAsync(evt));
         SetTitleToolTip(title, FormatEventTooltip(evt));
         Grid.SetColumn(title, 1);
         grid.Children.Add(title);
@@ -3099,6 +3132,7 @@ public sealed partial class CalendarWindow : UserControl
             TextDecorations = entry.IsDone ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None,
             Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"],
         };
+        EnableEntryTitleEditing(title, entry);
         SetTitleToolTip(title, entry.FullTitle);
         Grid.SetColumn(title, 1);
         grid.Children.Add(title);
@@ -3379,7 +3413,7 @@ public sealed partial class CalendarWindow : UserControl
         }
 
         var dialog = new CountdownDialog(_settings, date);
-        dialog.ShowOver(null, topmost: IsHostTopmost?.Invoke() == true);
+        dialog.ShowOver(HostAppWindow, topmost: IsHostTopmost?.Invoke() == true);
         if (!await dialog.Result || dialog.Result2 is not { } result)
         {
             return;
@@ -3412,14 +3446,16 @@ public sealed partial class CalendarWindow : UserControl
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        info.Children.Add(new TextBlock
+        var title = new TextBlock
         {
             Text = item.Title,
             FontSize = 12.5,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"],
             TextTrimming = TextTrimming.CharacterEllipsis,
-        });
+        };
+        EnableTitleDoubleClick(title, () => EditCountdownAsync(item));
+        info.Children.Add(title);
         info.Children.Add(new TextBlock
         {
             Text = item.TargetDate.ToString("yyyy-MM-dd"),
@@ -3522,7 +3558,7 @@ public sealed partial class CalendarWindow : UserControl
         }
 
         var dialog = new CountdownDialog(_settings, item.TargetDate, item);
-        dialog.ShowOver(null, topmost: IsHostTopmost?.Invoke() == true);
+        dialog.ShowOver(HostAppWindow, topmost: IsHostTopmost?.Invoke() == true);
         if (!await dialog.Result || dialog.Result2 is not { } result)
         {
             return;
@@ -4198,7 +4234,7 @@ public sealed partial class CalendarWindow : UserControl
             _settleTimer.Tick += (_, _) =>
             {
                 _settleTimer.Stop();
-                Refresh();
+                RefreshCalendar(keepSelectionVisible: true);
             };
         }
 

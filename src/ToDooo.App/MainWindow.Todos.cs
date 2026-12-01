@@ -146,6 +146,7 @@ public sealed partial class MainWindow : Window
             }
 
             CommitSubtaskAddDraft();
+            Helpers.InlineTitleEditor.CommitActive();
         };
         timer.Start();
     }
@@ -470,36 +471,52 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // 点整行只展开/收起子任务，不再打开编辑窗口。
-    private void TodoList_ItemClick(object sender, ItemClickEventArgs e)
+    private void SubtaskToggle_Click(object sender, RoutedEventArgs e)
     {
-        // 刚拖完子任务松手时，别把这次释放再当成「点行展开」。
-        if (Environment.TickCount64 - _lastSubtaskDropTicks < 400)
+        if (sender is not Button { DataContext: TodoItem item })
         {
             return;
         }
 
-        // 结束编辑的这一次点击只负责保存，不顺手把子任务面板折叠起来。
-        if (_pressWhileEditing)
+        if (item.SubtasksExpanded)
         {
-            return;
+            CommitSubtaskAddDraft();
         }
 
-        if (e.ClickedItem is TodoItem item && (item.HasSubtasks || item.SubtasksExpanded))
-        {
-            // 收起面板前先把没确认的子任务输入落下来，别跟着面板一起消失。
-            if (item.SubtasksExpanded)
-            {
-                CommitSubtaskAddDraft();
-            }
-
-            item.SubtasksExpanded = !item.SubtasksExpanded;
-            ResetSubtaskDragGuardIfCollapsed(item);
-            ViewModel.NotifySubtaskExpansionChanged();
-        }
+        item.SubtasksExpanded = !item.SubtasksExpanded;
+        ResetSubtaskDragGuardIfCollapsed(item);
+        ViewModel.NotifySubtaskExpansionChanged();
+        SaveExpandedSubtasks();
     }
 
-    private bool _pressWhileEditing;
+    private void RestoreExpandedSubtasks()
+    {
+        var saved = _settings.Current.ExpandedSubtaskTodoIds;
+        if (saved is null || saved.Count == 0)
+        {
+            return;
+        }
+
+        var set = new HashSet<long>(saved);
+        foreach (var item in ViewModel.AllItems)
+        {
+            if (item.HasSubtasks && set.Contains(item.Id))
+            {
+                item.SubtasksExpanded = true;
+            }
+        }
+
+        ViewModel.NotifySubtaskExpansionChanged();
+    }
+
+    private void SaveExpandedSubtasks()
+    {
+        _settings.Current.ExpandedSubtaskTodoIds = ViewModel.AllItems
+            .Where(item => item.HasSubtasks && item.SubtasksExpanded)
+            .Select(item => item.Id)
+            .ToList();
+        _settings.Save();
+    }
 
     private void ResetSubtaskDragGuardIfCollapsed(TodoItem item)
     {
@@ -519,41 +536,44 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SubtaskAddControl_Loaded(object sender, RoutedEventArgs e)
-    {
-        SetSubtaskProgressMode(sender, adding: false);
-    }
+    private void SubtaskProgress_PointerEntered(object sender, PointerRoutedEventArgs e) =>
+        SetSubtaskProgressHover(sender, hovered: true);
 
-    // 用透明度切换而不是显隐，避免切换瞬间布局重排导致卡片高度跳动或指针状态卡住。
-    private static void SetSubtaskProgressMode(object sender, bool adding)
+    private void SubtaskProgress_PointerExited(object sender, PointerRoutedEventArgs e) =>
+        SetSubtaskProgressHover(sender, hovered: false);
+
+    private static void SetSubtaskProgressHover(object sender, bool hovered)
     {
         if (sender is not DependencyObject root)
         {
             return;
         }
 
-        if (FindTaggedChild<StackPanel>(root, "SubtaskProgressView") is { } progress)
+        if (FindTaggedChild<TextBlock>(root, "SubtaskProgressText") is { } text)
         {
-            progress.Opacity = adding ? 0 : 1;
+            text.Opacity = hovered ? 0 : 1;
         }
 
-        if (FindTaggedChild<TextBlock>(root, "SubtaskProgressAdd") is { } hint)
+        if (FindTaggedChild<FontIcon>(root, "SubtaskProgressChevron") is { } chevron)
         {
-            hint.Opacity = adding ? 1 : 0;
+            chevron.Opacity = hovered ? 1 : 0;
         }
     }
 
-    // 平时显示“2/5”，鼠标悬停整张卡片时变成“子任务”，点一下直接开始输入。
-    private void SubtaskAddButton_Click(object sender, RoutedEventArgs e)
+    private void RowAddSubtask_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: TodoItem item } button)
+        if (_menuItem is { } item)
         {
-            SetSubtaskProgressMode(button, adding: false);
-            item.SubtasksExpanded = true;
-            item.SubtaskAddActive = true;
-            ViewModel.NotifySubtaskExpansionChanged();
-            DispatcherQueue.TryEnqueue(() => FocusSubtaskAddBox(item));
+            StartSubtaskAdd(item);
         }
+    }
+
+    private void StartSubtaskAdd(TodoItem item)
+    {
+        item.SubtasksExpanded = true;
+        item.SubtaskAddActive = true;
+        ViewModel.NotifySubtaskExpansionChanged();
+        DispatcherQueue.TryEnqueue(() => FocusSubtaskAddBox(item));
     }
 
     private async void SubtaskCheck_Click(object sender, RoutedEventArgs e)
@@ -637,7 +657,6 @@ public sealed partial class MainWindow : Window
     }
 
     private const string SubtaskDragKey = "ToDoooSubtask";
-    private long _lastSubtaskDropTicks;
     private bool _subtaskDragActive;
     private bool _pressOnSubtask;
 
@@ -762,7 +781,6 @@ public sealed partial class MainWindow : Window
         _draggedOwner = null;
         _subtaskDragActive = false;
         _pointerOverSubtasks = false;
-        _lastSubtaskDropTicks = Environment.TickCount64;
         TodoList.CanDragItems = true;
         TodoList.CanReorderItems = true;
         _calendarHostWindow?.Calendar.EndExternalDrag();
@@ -1041,12 +1059,6 @@ public sealed partial class MainWindow : Window
             star.Opacity = 1;
             star.IsHitTestVisible = true;
         }
-
-        // 子任务按钮和星标同步：鼠标进卡片就把“x/y”换成“子任务”。
-        if (FindTaggedChild<Button>(card, "SubtaskAddControl") is { } subtaskButton)
-        {
-            SetSubtaskProgressMode(subtaskButton, adding: true);
-        }
     }
 
     private void TodoCard_PointerExited(object sender, PointerRoutedEventArgs e)
@@ -1058,16 +1070,11 @@ public sealed partial class MainWindow : Window
 
         card.ClearValue(Border.BackgroundProperty);
 
-        // 星标和铅笔一样只跟悬停显隐，标记后的状态由标题左侧的星形图标常驻表示。
+        // 星标只跟悬停显隐，标记后的状态由标题左侧的星形图标常驻表示。
         if (FindTaggedChild<Button>(card, "ItemActions") is { } star)
         {
             star.Opacity = 0;
             star.IsHitTestVisible = false;
-        }
-
-        if (FindTaggedChild<Button>(card, "SubtaskAddControl") is { } subtaskButton)
-        {
-            SetSubtaskProgressMode(subtaskButton, adding: false);
         }
     }
 
@@ -1138,6 +1145,7 @@ public sealed partial class MainWindow : Window
         }
 
         ViewModel.NotifySubtaskExpansionChanged();
+        SaveExpandedSubtasks();
     }
 
     private async void ClearCompleted_Click(object sender, RoutedEventArgs e)
@@ -1455,7 +1463,7 @@ public sealed partial class MainWindow : Window
             _subtaskAddBox = null;
             if (box.DataContext is TodoItem item)
             {
-                item.SubtaskAddActive = false;
+                CloseSubtaskAdd(item);
             }
         }
     }
@@ -1528,13 +1536,30 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.AddSubtask(item, title);
             box.Text = string.Empty;
+            SaveExpandedSubtasks();
         }
 
         // 回车提交后保留输入框，方便连续加；离焦或 Esc 才收起。
-        item.SubtaskAddActive = keepOpen;
         if (keepOpen)
         {
+            item.SubtaskAddActive = true;
             box.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            CloseSubtaskAdd(item);
+        }
+    }
+
+    private void CloseSubtaskAdd(TodoItem item)
+    {
+        item.SubtaskAddActive = false;
+        if (!item.HasSubtasks && item.SubtasksExpanded)
+        {
+            item.SubtasksExpanded = false;
+            ResetSubtaskDragGuardIfCollapsed(item);
+            ViewModel.NotifySubtaskExpansionChanged();
+            SaveExpandedSubtasks();
         }
     }
 

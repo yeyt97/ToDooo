@@ -19,6 +19,7 @@ internal static class NativeMethods
     public const long WS_EX_TOPMOST = 0x00000008L;
     public const long WS_EX_APPWINDOW = 0x00040000L;
 
+    public const int WM_NCDESTROY = 0x0082;
     public const int WM_NCCALCSIZE = 0x0083;
     public const int WM_NCHITTEST = 0x0084;
     public const int WM_NCLBUTTONDBLCLK = 0x00A3;
@@ -336,6 +337,9 @@ internal static class NativeMethods
     [DllImport("comctl32.dll", SetLastError = true)]
     public static extern bool SetWindowSubclass(
         IntPtr hWnd, SUBCLASSPROC callback, UIntPtr id, IntPtr refData);
+
+    [DllImport("comctl32.dll")]
+    public static extern bool RemoveWindowSubclass(IntPtr hWnd, SUBCLASSPROC callback, UIntPtr id);
 
     [DllImport("comctl32.dll")]
     public static extern IntPtr DefSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);

@@ -106,6 +106,7 @@ public sealed partial class CalendarWindow
                 ? Windows.UI.Text.TextDecorations.Strikethrough
                 : Windows.UI.Text.TextDecorations.None,
         };
+        EnableEntryTitleEditing(title, entry);
         SetTitleToolTip(title, entry.FullTitle);
         Grid.SetColumn(title, 2);
         content.Children.Add(title);
@@ -225,6 +226,7 @@ public sealed partial class CalendarWindow
                 ? Windows.UI.Text.TextDecorations.Strikethrough
                 : Windows.UI.Text.TextDecorations.None,
         };
+        EnableEntryTitleEditing(title, entry);
         SetTitleToolTip(title, entry.FullTitle);
         Grid.SetColumn(title, 2);
         content.Children.Add(title);
@@ -894,7 +896,7 @@ public sealed partial class CalendarWindow
             editSeries ? string.Empty : isRecurring ? "（仅这一次）" : string.Empty,
             allowRepeatEdit: !isRecurring || editSeries,
             lockCalendar: isRecurring && !editSeries);
-        dialog.ShowOver(null, topmost: IsHostTopmost?.Invoke() == true);
+        dialog.ShowOver(HostAppWindow, topmost: IsHostTopmost?.Invoke() == true);
         if (!await dialog.Result || dialog.Draft is not { } draft)
         {
             return;

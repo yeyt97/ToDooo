@@ -416,8 +416,6 @@
                         CanReorderItems="True"
                         DragItemsCompleted="TodoList_DragItemsCompleted"
                         DragItemsStarting="TodoList_DragItemsStarting"
-                        IsItemClickEnabled="True"
-                        ItemClick="TodoList_ItemClick"
                         ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
                         SelectionMode="None"
                         ScrollViewer.VerticalScrollBarVisibility="Hidden">
@@ -431,6 +429,7 @@
                                     <Border.ContextFlyout>
                                         <MenuFlyout Opening="RowFlyout_Opening" Closed="RowFlyout_Closed">
                                             <MenuFlyoutItem Text="编辑…" Click="RowEdit_Click" />
+                                            <MenuFlyoutItem Text="添加子任务" Click="RowAddSubtask_Click" />
                                             <MenuFlyoutSubItem Text="截止时间">
                                                 <MenuFlyoutItem Text="今天" Click="RowDueToday_Click" />
                                                 <MenuFlyoutItem Text="明天" Click="RowDueTomorrow_Click" />
@@ -500,6 +499,7 @@
                                                 <TextBlock
                                                     Grid.Column="1"
                                                     Tag="TaskTitleText"
+                                                    DoubleTapped="TodoTitle_DoubleTapped"
                                                     Text="{x:Bind Title, Mode=OneWay}"
                                                     FontSize="13"
                                                     MaxLines="2"
@@ -556,40 +556,36 @@
                                             </StackPanel>
                                         </StackPanel>
 
-                                        <!--  子任务进度贴最右，展开的清单落在第二行  -->
                                         <Button
                                             Grid.Column="4"
-                                            AutomationProperties.Name="子任务"
+                                            AutomationProperties.Name="{x:Bind helpers:Bind.SubtaskToggleName(SubtasksExpanded), Mode=OneWay}"
+                                            ToolTipService.ToolTip="{x:Bind helpers:Bind.SubtaskToggleName(SubtasksExpanded), Mode=OneWay}"
                                             Margin="2,0,0,0"
                                             Padding="4,2,6,2"
-                                            Tag="SubtaskAddControl"
                                             VerticalAlignment="Center"
-                                            Click="SubtaskAddButton_Click"
-                                            Loaded="SubtaskAddControl_Loaded"
-                                            Style="{StaticResource SubtaskToggleStyle}">
+                                            HorizontalAlignment="Right"
+                                            Style="{StaticResource SubtaskToggleStyle}"
+                                            Click="SubtaskToggle_Click"
+                                            PointerEntered="SubtaskProgress_PointerEntered"
+                                            PointerExited="SubtaskProgress_PointerExited"
+                                            Visibility="{x:Bind helpers:Bind.VisibleWhen(HasSubtasks), Mode=OneWay}">
                                             <Grid>
-                                                <StackPanel
-                                                    Tag="SubtaskProgressView"
-                                                    Orientation="Horizontal"
-                                                    Spacing="4"
-                                                    HorizontalAlignment="Right"
-                                                    VerticalAlignment="Center"
-                                                    Visibility="{x:Bind helpers:Bind.VisibleWhen(HasSubtasks), Mode=OneWay}">
-                                                    <TextBlock
-                                                        VerticalAlignment="Center"
-                                                        FontSize="11"
-                                                        FontWeight="SemiBold"
-                                                        Foreground="{ThemeResource TextSecondaryBrush}"
-                                                        Text="{x:Bind SubtaskProgressText, Mode=OneWay}" />
-                                                </StackPanel>
                                                 <TextBlock
-                                                    Tag="SubtaskProgressAdd"
-                                                    HorizontalAlignment="Right"
+                                                    Tag="SubtaskProgressText"
+                                                    HorizontalAlignment="Center"
                                                     VerticalAlignment="Center"
                                                     FontSize="11"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{ThemeResource TextSecondaryBrush}"
+                                                    Text="{x:Bind SubtaskProgressText, Mode=OneWay}" />
+                                                <FontIcon
+                                                    Tag="SubtaskProgressChevron"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="10"
                                                     Foreground="{ThemeResource TextPrimaryBrush}"
                                                     Opacity="0"
-                                                    Text="子任务" />
+                                                    Glyph="{x:Bind helpers:Bind.SubtaskHoverGlyph(SubtasksExpanded), Mode=OneWay}" />
                                             </Grid>
                                         </Button>
 
@@ -642,14 +638,17 @@
                                                                 Grid.Column="1"
                                                                 Spacing="2"
                                                                 VerticalAlignment="Center">
-                                                                <TextBlock
-                                                                    HorizontalAlignment="Left"
-                                                                    VerticalAlignment="Center"
-                                                                    FontSize="12"
-                                                                    Text="{x:Bind Title, Mode=OneWay}"
-                                                                    TextDecorations="{x:Bind helpers:Bind.Deco(IsDone), Mode=OneWay}"
-                                                                    TextWrapping="Wrap"
-                                                                    Foreground="{x:Bind helpers:Bind.SubtaskBrush(IsDone), Mode=OneWay}" />
+                                                                <Grid>
+                                                                    <TextBlock
+                                                                        HorizontalAlignment="Left"
+                                                                        VerticalAlignment="Center"
+                                                                        FontSize="12"
+                                                                        DoubleTapped="SubtaskTitle_DoubleTapped"
+                                                                        Text="{x:Bind Title, Mode=OneWay}"
+                                                                        TextDecorations="{x:Bind helpers:Bind.Deco(IsDone), Mode=OneWay}"
+                                                                        TextWrapping="Wrap"
+                                                                        Foreground="{x:Bind helpers:Bind.SubtaskBrush(IsDone), Mode=OneWay}" />
+                                                                </Grid>
                                                                 <StackPanel
                                                                     Orientation="Horizontal"
                                                                     Spacing="4"
@@ -922,6 +921,13 @@
 
         <!-- 颜色标签拖拽动画浮层（粘滞拉丝 + 圆形变形竖条） -->
         <Canvas x:Name="TagDragOverlay" IsHitTestVisible="False" />
+
+        <!--  顶边优先命中缩放，不让标题栏拖动区或按钮先捕获指针。  -->
+        <Border
+            x:Name="TopResizeStrip"
+            Height="10"
+            VerticalAlignment="Top"
+            Background="Transparent" />
 
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator

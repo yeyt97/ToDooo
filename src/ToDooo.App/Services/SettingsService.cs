@@ -175,6 +175,9 @@ public sealed class AppSettings
     /// <summary>智能视图的启用状态与显示顺序（列表顺序即显示顺序）。</summary>
     public List<SmartViewSetting> SmartViews { get; set; } = SmartViewSetting.CreateDefault();
 
+    /// <summary>保持展开子任务的待办 ID 列表，重启后自动恢复展开状态。</summary>
+    public List<long> ExpandedSubtaskTodoIds { get; set; } = new();
+
     /// <summary>
     /// 是否启用 iCloud 日历同步。关闭即纯离线：只用本地日历数据，不发任何网络请求。
     /// </summary>

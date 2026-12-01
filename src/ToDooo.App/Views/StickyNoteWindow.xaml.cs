@@ -50,6 +50,8 @@ public sealed partial class StickyNoteWindow : Window
     private const int FadeDurationMs = 200;
     private bool _dirty;
     private bool _closing;
+    private bool _taskbarPresence;
+    private readonly NativeMethods.SUBCLASSPROC _minimizeProc;
 
     private bool _dragging;
     private NativeMethods.POINT _dragStartCursor;
@@ -95,6 +97,8 @@ public sealed partial class StickyNoteWindow : Window
         _appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(_hwnd));
 
         ConfigureWindow();
+        _minimizeProc = MinimizeWndProc;
+        NativeMethods.SetWindowSubclass(_hwnd, _minimizeProc, (UIntPtr)1, IntPtr.Zero);
         BuildColorSwatches();
         ApplyVisualTheme();
 
@@ -160,6 +164,7 @@ public sealed partial class StickyNoteWindow : Window
 
     public void FocusEditor()
     {
+        RestoreIfMinimized();
         Activate();
         EditorBox.Focus(FocusState.Programmatic);
         EditorBox.SelectionStart = EditorBox.Text.Length;
@@ -168,6 +173,7 @@ public sealed partial class StickyNoteWindow : Window
     /// <summary>在不抢占当前窗口/浮层焦点的前提下，将便签提到最前（若已贴边收起则一并展开）。</summary>
     public void BringToFrontNoActivate()
     {
+        RestoreIfMinimized();
         if (_isTopDocked && _isCollapsed)
         {
             _isCollapsed = false;
@@ -192,9 +198,17 @@ public sealed partial class StickyNoteWindow : Window
             presenter.SetBorderAndTitleBar(true, false);
             presenter.IsResizable = true;
             presenter.IsMaximizable = false;
-            presenter.IsMinimizable = false;
+            presenter.IsMinimizable = true;
             presenter.IsAlwaysOnTop = _note.Pinned;
         }
+
+        // 无系统标题栏也需要最小化样式，快捷键才能走标准窗口命令。
+        var style = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE).ToInt64();
+        NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE,
+            new IntPtr(style | NativeMethods.WS_MINIMIZEBOX));
+        var exStyle = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE,
+            new IntPtr((exStyle & ~NativeMethods.WS_EX_APPWINDOW) | NativeMethods.WS_EX_TOOLWINDOW));
 
         var scale = NativeMethods.GetDpiForWindow(_hwnd) / 96.0;
         var w = Math.Max(240, (int)Math.Round(_note.Width * scale));
@@ -229,6 +243,115 @@ public sealed partial class StickyNoteWindow : Window
         var preference = NativeMethods.DWMWCP_ROUND;
         NativeMethods.DwmSetWindowAttribute(
             _hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int));
+    }
+
+    private void RestoreIfMinimized()
+    {
+        if (NativeMethods.IsIconic(_hwnd))
+        {
+            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+        }
+    }
+
+    private IntPtr MinimizeWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
+    {
+        if (msg == NativeMethods.WM_SYSCOMMAND &&
+            (wParam.ToInt64() & 0xFFF0) == NativeMethods.SC_MINIMIZE && !_closing)
+        {
+            SetTaskbarPresence(true);
+        }
+        else if (msg == NativeMethods.WM_WINDOWPOSCHANGING)
+        {
+            TaskbarTab.RedirectIconicPosition(hwnd, lParam);
+        }
+        else if (msg == NativeMethods.WM_SIZE)
+        {
+            var minimized = wParam.ToInt64() == NativeMethods.SIZE_MINIMIZED;
+            if (minimized)
+            {
+                _slideTimer?.Stop();
+                _leaveTicks = 0;
+            }
+
+            if (_taskbarPresence != minimized)
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_closing && NativeMethods.IsWindowVisible(_hwnd) && NativeMethods.IsIconic(_hwnd) == minimized)
+                    {
+                        SetTaskbarPresence(minimized);
+                    }
+                });
+            }
+        }
+        else if (msg == NativeMethods.WM_NCDESTROY)
+        {
+            NativeMethods.RemoveWindowSubclass(hwnd, _minimizeProc, id);
+        }
+
+        return NativeMethods.DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    private void SetTaskbarPresence(bool desired)
+    {
+        if (desired)
+        {
+            UpdateWindowTitleFromContent();
+        }
+
+        if (_taskbarPresence == desired)
+        {
+            return;
+        }
+
+        _taskbarPresence = desired;
+        _appWindow.IsShownInSwitchers = desired;
+        var style = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        style = desired
+            ? (style & ~NativeMethods.WS_EX_TOOLWINDOW) | NativeMethods.WS_EX_APPWINDOW
+            : (style & ~NativeMethods.WS_EX_APPWINDOW) | NativeMethods.WS_EX_TOOLWINDOW;
+        NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(style));
+
+        if (!desired)
+        {
+            // 已还原的窗口不能再 hide/show，否则会丢掉任务栏点击给的前台激活。
+            TaskbarTab.Remove(_hwnd);
+        }
+        else if (NativeMethods.IsIconic(_hwnd))
+        {
+            TaskbarTab.PromoteMinimizedWindow(_hwnd);
+        }
+        else
+        {
+            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
+            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+        }
+    }
+
+    private void UpdateWindowTitleFromContent()
+    {
+        const int maxChars = 16;
+        var text = EditorBox.Text ?? _note.Content ?? string.Empty;
+        string? firstLine = null;
+        foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length > 0)
+            {
+                firstLine = trimmed;
+                break;
+            }
+        }
+
+        if (string.IsNullOrEmpty(firstLine))
+        {
+            _appWindow.Title = "便签";
+            return;
+        }
+
+        _appWindow.Title = firstLine.Length > maxChars
+            ? $"{firstLine[..maxChars]}…"
+            : firstLine;
     }
 
     private void BuildColorSwatches()
@@ -537,7 +660,7 @@ public sealed partial class StickyNoteWindow : Window
 
     private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (_closing)
+        if (_closing || NativeMethods.IsIconic(_hwnd))
         {
             return;
         }
@@ -799,7 +922,7 @@ public sealed partial class StickyNoteWindow : Window
 
     private void DockPollTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (!_isTopDocked || _dragging || _closing)
+        if (!_isTopDocked || _dragging || _closing || NativeMethods.IsIconic(_hwnd))
         {
             return;
         }
@@ -874,7 +997,7 @@ public sealed partial class StickyNoteWindow : Window
 
     private void SlideTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (_closing || _dragging)
+        if (_closing || _dragging || NativeMethods.IsIconic(_hwnd))
         {
             sender.Stop();
             return;

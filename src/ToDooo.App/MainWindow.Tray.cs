@@ -395,7 +395,18 @@ public sealed partial class MainWindow : Window
                 UpdatePillText.Text = "重试";
                 UpdatePillButton.IsEnabled = true;
                 var pageUrl = $"https://github.com/yeyt97/ToDooo/releases/tag/v{version}";
-                if (Uri.TryCreate(pageUrl, UriKind.Absolute, out var uri))
+                var confirm = new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot,
+                    Title = "更新下载失败",
+                    Content = $"未能自动下载 v{version}，是否前往发布页手动下载？",
+                    PrimaryButtonText = "前往网页",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Primary,
+                    RequestedTheme = Root.RequestedTheme,
+                };
+                if (await confirm.ShowAsync() == ContentDialogResult.Primary
+                    && Uri.TryCreate(pageUrl, UriKind.Absolute, out var uri))
                 {
                     await Windows.System.Launcher.LaunchUriAsync(uri);
                 }

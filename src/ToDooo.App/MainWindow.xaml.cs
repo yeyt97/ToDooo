@@ -1000,6 +1000,7 @@ public sealed partial class MainWindow : Window
                     {
                         CommitAddDraft();
                         Helpers.InlineTitleEditor.CommitActive();
+                        CollapseCompletedSubtasksPeek();
                     });
                 }
 

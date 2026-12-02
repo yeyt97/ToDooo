@@ -1786,11 +1786,24 @@ public sealed partial class SettingsWindow : Window
 
         if (payload is null)
         {
-            UpdateStatusText.Text = "下载失败，正在打开下载页手动更新。";
+            UpdateStatusText.Text = "下载失败，可稍后重试或前往下载页手动更新。";
             CheckUpdateButton.IsEnabled = true;
             if (pageUrl is not null && Uri.TryCreate(pageUrl, UriKind.Absolute, out var uri))
             {
-                await Windows.System.Launcher.LaunchUriAsync(uri);
+                var confirm = new ContentDialog
+                {
+                    XamlRoot = Content.XamlRoot,
+                    Title = "更新下载失败",
+                    Content = $"未能自动下载 v{version}，是否前往发布页手动下载？",
+                    PrimaryButtonText = "前往网页",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Primary,
+                    RequestedTheme = (Content as FrameworkElement)?.RequestedTheme ?? ElementTheme.Default,
+                };
+                if (await confirm.ShowAsync() == ContentDialogResult.Primary)
+                {
+                    await Windows.System.Launcher.LaunchUriAsync(uri);
+                }
             }
 
             return;

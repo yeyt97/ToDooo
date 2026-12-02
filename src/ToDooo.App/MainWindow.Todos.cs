@@ -492,17 +492,25 @@ public sealed partial class MainWindow : Window
     private void RestoreExpandedSubtasks()
     {
         var saved = _settings.Current.ExpandedSubtaskTodoIds;
-        if (saved is null || saved.Count == 0)
+        var hidden = _settings.Current.HideCompletedSubtaskTodoIds;
+        var expandedSet = saved is { Count: > 0 } ? new HashSet<long>(saved) : null;
+        var hiddenSet = hidden is { Count: > 0 } ? new HashSet<long>(hidden) : null;
+
+        if (expandedSet is null && hiddenSet is null)
         {
             return;
         }
 
-        var set = new HashSet<long>(saved);
         foreach (var item in ViewModel.AllItems)
         {
-            if (item.HasSubtasks && set.Contains(item.Id))
+            if (expandedSet is not null && item.HasSubtasks && expandedSet.Contains(item.Id))
             {
                 item.SubtasksExpanded = true;
+            }
+
+            if (hiddenSet is not null && item.HasSubtasks && hiddenSet.Contains(item.Id))
+            {
+                item.HideCompletedSubtasks = true;
             }
         }
 
@@ -515,7 +523,98 @@ public sealed partial class MainWindow : Window
             .Where(item => item.HasSubtasks && item.SubtasksExpanded)
             .Select(item => item.Id)
             .ToList();
+        _settings.Current.HideCompletedSubtaskTodoIds = ViewModel.AllItems
+            .Where(item => item.HasSubtasks && item.HideCompletedSubtasks)
+            .Select(item => item.Id)
+            .ToList();
         _settings.Save();
+    }
+
+    private TodoItem? _peekingCompletedSubtasksItem;
+    private PointerEventHandler? _completedPeekOutsideHandler;
+
+    private void CompletedSubtaskFoldBar_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: TodoItem item } button)
+        {
+            return;
+        }
+
+        if (item.CompletedSubtasksPeeking)
+        {
+            CollapseCompletedSubtasksPeek();
+        }
+        else
+        {
+            StartCompletedSubtasksPeek(item, button);
+        }
+    }
+
+    private void StartCompletedSubtasksPeek(TodoItem item, FrameworkElement anchor)
+    {
+        CollapseCompletedSubtasksPeek();
+        _peekingCompletedSubtasksItem = item;
+        item.CompletedSubtasksPeeking = true;
+
+        var subtaskArea = FindAncestorWithTag(anchor, "SubtaskArea");
+        if (Root is not null && subtaskArea is not null)
+        {
+            _completedPeekOutsideHandler = (_, args) =>
+            {
+                if (!IsWithinOrSelf(args.OriginalSource as DependencyObject, subtaskArea))
+                {
+                    CollapseCompletedSubtasksPeek();
+                }
+            };
+            Root.AddHandler(UIElement.PointerPressedEvent, _completedPeekOutsideHandler, handledEventsToo: true);
+        }
+    }
+
+    private void CollapseCompletedSubtasksPeek()
+    {
+        if (_completedPeekOutsideHandler is not null && Root is not null)
+        {
+            Root.RemoveHandler(UIElement.PointerPressedEvent, _completedPeekOutsideHandler);
+            _completedPeekOutsideHandler = null;
+        }
+
+        if (_peekingCompletedSubtasksItem is { } item)
+        {
+            _peekingCompletedSubtasksItem = null;
+            item.CompletedSubtasksPeeking = false;
+        }
+    }
+
+    private static DependencyObject? FindAncestorWithTag(DependencyObject start, string tag)
+    {
+        var current = start;
+        while (current is not null)
+        {
+            if (current is FrameworkElement fe && fe.Tag is string value && value == tag)
+            {
+                return fe;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
+    }
+
+    private void RowToggleHideCompletedSubtasks_Click(object sender, RoutedEventArgs e)
+    {
+        if (_menuItem is not { HasSubtasks: true } item)
+        {
+            return;
+        }
+
+        item.HideCompletedSubtasks = !item.HideCompletedSubtasks;
+        if (!item.HideCompletedSubtasks && ReferenceEquals(_peekingCompletedSubtasksItem, item))
+        {
+            CollapseCompletedSubtasksPeek();
+        }
+
+        SaveExpandedSubtasks();
     }
 
     private void ResetSubtaskDragGuardIfCollapsed(TodoItem item)
@@ -627,7 +726,6 @@ public sealed partial class MainWindow : Window
         }
 
         // 子任务拖到列表外时指针会离开这个区域，但拖动还没结束，别急着把列表拖动打开。
-        ClearHoveredSubtaskRow();
         if (_subtaskDragActive)
         {
             return;
@@ -924,80 +1022,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void SubtaskRowDelete_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { DataContext: SubtaskItem subtask } button &&
-            FindOwnerTodo(button) is { } item)
-        {
-            await ConfirmDeleteSubtaskAsync(item, subtask);
-        }
-    }
-
     private async Task ConfirmDeleteSubtaskAsync(TodoItem item, SubtaskItem subtask)
     {
         var dialog = CreateCardDialog("删除子任务", $"确定删除「{subtask.Title}」吗？", "删除");
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
             ViewModel.DeleteSubtask(item, subtask);
-        }
-    }
-
-    private Grid? _hoveredSubtaskRow;
-
-    private void ClearHoveredSubtaskRow()
-    {
-        if (_hoveredSubtaskRow is not null)
-        {
-            ShowSubtaskDeleteButton(_hoveredSubtaskRow, false);
-            _hoveredSubtaskRow = null;
-        }
-    }
-
-    private void SubtaskRow_PointerEntered(object sender, PointerRoutedEventArgs e)
-    {
-        if (sender is Grid row)
-        {
-            if (!ReferenceEquals(_hoveredSubtaskRow, row))
-            {
-                ClearHoveredSubtaskRow();
-                _hoveredSubtaskRow = row;
-            }
-
-            ShowSubtaskDeleteButton(row, true);
-        }
-    }
-
-    private void SubtaskRow_PointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        if (sender is Grid row)
-        {
-            // 仅当指针仍在行内部（避开边界像素，防止移出边缘时误判为仍在行内）才保持显示。
-            var point = e.GetCurrentPoint(row).Position;
-            if (point.X > 1 && point.Y > 1 &&
-                point.X < row.ActualWidth - 1 && point.Y < row.ActualHeight - 1)
-            {
-                return;
-            }
-
-            ShowSubtaskDeleteButton(row, false);
-            if (ReferenceEquals(_hoveredSubtaskRow, row))
-            {
-                _hoveredSubtaskRow = null;
-            }
-        }
-    }
-
-    private static void ShowSubtaskDeleteButton(object sender, bool show)
-    {
-        if (sender is not DependencyObject root)
-        {
-            return;
-        }
-
-        if (FindTaggedChild<Button>(root, "SubtaskDeleteButton") is { } button)
-        {
-            button.Opacity = show ? 1 : 0;
-            button.IsHitTestVisible = show;
         }
     }
 
@@ -1222,6 +1252,15 @@ public sealed partial class MainWindow : Window
             else if (entry is MenuFlyoutSubItem { Text: "设置颜色" } colorMenu)
             {
                 PopulateTagColorMenu(colorMenu, _menuItem);
+            }
+            else if (entry is MenuFlyoutItem { Tag: "ToggleHideCompletedSubtasks" } hideCompletedItem)
+            {
+                hideCompletedItem.Visibility = _menuItem.HasSubtasks
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                hideCompletedItem.Text = _menuItem.HideCompletedSubtasks
+                    ? "显示已完成子任务"
+                    : "隐藏已完成子任务";
             }
             else if (entry is MenuFlyoutItem { Text: "10 分钟后再提醒" } snooze)
             {

@@ -160,7 +160,7 @@
                             AutomationProperties.Name="更多选项"
                             Style="{StaticResource StickyIconButtonStyle}"
                             ToolTipService.ToolTip="更多">
-                            <FontIcon Glyph="&#xE712;" FontSize="12.5" />
+                            <FontIcon Glyph="&#xE700;" FontSize="12.5" />
                             <Button.Flyout>
                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
                                     <MenuFlyoutItem Text="转为待办" Click="ConvertToTodo_Click">
@@ -184,11 +184,19 @@
                         </Button>
 
                         <Button
+                            AutomationProperties.Name="最小化便签"
+                            Click="MinimizeButton_Click"
+                            Style="{StaticResource StickyIconButtonStyle}"
+                            ToolTipService.ToolTip="最小化">
+                            <FontIcon Glyph="&#xE738;" FontSize="11" />
+                        </Button>
+
+                        <Button
                             AutomationProperties.Name="关闭便签"
                             Click="CloseButton_Click"
                             Style="{StaticResource StickyIconButtonStyle}"
                             ToolTipService.ToolTip="关闭 (Ctrl+W)">
-                            <FontIcon Glyph="&#xE711;" FontSize="11.5" />
+                            <FontIcon Glyph="&#xE711;" FontSize="11" />
                         </Button>
                     </StackPanel>
                 </Grid>

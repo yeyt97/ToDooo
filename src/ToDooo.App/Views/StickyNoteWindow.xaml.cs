@@ -727,6 +727,15 @@ public sealed partial class StickyNoteWindow : Window
         Close();
     }
 
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_appWindow.Presenter is OverlappedPresenter presenter)
+        {
+            SetTaskbarPresence(true);
+            presenter.Minimize();
+        }
+    }
+
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(EditorBox.Text))

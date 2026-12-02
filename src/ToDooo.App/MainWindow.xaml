@@ -430,6 +430,7 @@
                                         <MenuFlyout Opening="RowFlyout_Opening" Closed="RowFlyout_Closed">
                                             <MenuFlyoutItem Text="编辑…" Click="RowEdit_Click" />
                                             <MenuFlyoutItem Text="添加子任务" Click="RowAddSubtask_Click" />
+                                            <MenuFlyoutItem Tag="ToggleHideCompletedSubtasks" Text="隐藏已完成子任务" Click="RowToggleHideCompletedSubtasks_Click" />
                                             <MenuFlyoutSubItem Text="截止时间">
                                                 <MenuFlyoutItem Text="今天" Click="RowDueToday_Click" />
                                                 <MenuFlyoutItem Text="明天" Click="RowDueTomorrow_Click" />
@@ -598,8 +599,45 @@
                                             PointerEntered="SubtaskListArea_PointerEntered"
                                             PointerExited="SubtaskListArea_PointerExited"
                                             Visibility="{x:Bind helpers:Bind.VisibleWhen(SubtasksExpanded), Mode=OneWay}">
+                                            <Button
+                                                AutomationProperties.Name="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}"
+                                                Tag="CompletedSubtaskFoldBar"
+                                                Margin="0,1,0,3"
+                                                Padding="8,3"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch"
+                                                CornerRadius="6"
+                                                BorderThickness="1"
+                                                BorderBrush="{ThemeResource DividerBrush}"
+                                                Background="{ThemeResource HoverBrush}"
+                                                Style="{StaticResource SubtaskToggleStyle}"
+                                                Click="CompletedSubtaskFoldBar_Click"
+                                                Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowCompletedSubtaskFoldBar), Mode=OneWay}">
+                                                <Grid ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon
+                                                        Grid.Column="0"
+                                                        Glyph="&#xE73E;"
+                                                        FontSize="10"
+                                                        Foreground="{ThemeResource TextMutedBrush}" />
+                                                    <TextBlock
+                                                        Grid.Column="1"
+                                                        FontSize="11"
+                                                        Foreground="{ThemeResource TextMutedBrush}"
+                                                        Text="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}" />
+                                                    <FontIcon
+                                                        Grid.Column="2"
+                                                        Glyph="{x:Bind CompletedSubtaskFoldGlyph, Mode=OneWay}"
+                                                        FontSize="9"
+                                                        Foreground="{ThemeResource TextMutedBrush}" />
+                                                </Grid>
+                                            </Button>
                                             <ItemsControl
-                                                ItemsSource="{x:Bind Subtasks, Mode=OneWay}">
+                                                ItemsSource="{x:Bind VisibleSubtasks, Mode=OneWay}">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="models:SubtaskItem">
                                                         <Grid
@@ -613,9 +651,7 @@
                                                             DragStarting="SubtaskRow_DragStarting"
                                                             DragOver="SubtaskRow_DragOver"
                                                             Drop="SubtaskRow_Drop"
-                                                            DropCompleted="SubtaskRow_DropCompleted"
-                                                            PointerEntered="SubtaskRow_PointerEntered"
-                                                            PointerExited="SubtaskRow_PointerExited">
+                                                            DropCompleted="SubtaskRow_DropCompleted">
                                                             <Grid.ContextFlyout>
                                                                 <MenuFlyout Opening="SubtaskFlyout_Opening" Closed="SubtaskFlyout_Closed">
                                                                     <MenuFlyoutItem Text="编辑…" Click="SubtaskEdit_Click" />
@@ -668,36 +704,13 @@
                                                                         Foreground="{ThemeResource TextMutedBrush}" />
                                                                 </StackPanel>
                                                             </StackPanel>
-                                                            <StackPanel
+                                                            <TextBlock
                                                                 Grid.Column="2"
                                                                 VerticalAlignment="Center"
-                                                                Orientation="Horizontal"
-                                                                Spacing="4">
-                                                                <TextBlock
-                                                                    VerticalAlignment="Center"
-                                                                    FontSize="10"
-                                                                    Foreground="{x:Bind helpers:Bind.DueBrush(IsOverdue), Mode=OneWay}"
-                                                                    Text="{x:Bind DueText, Mode=OneWay}"
-                                                                    Visibility="{x:Bind helpers:Bind.Visible(DueText), Mode=OneWay}" />
-                                                                <Button
-                                                                    AutomationProperties.Name="删除子任务"
-                                                                    Width="20"
-                                                                    Height="20"
-                                                                    MinWidth="0"
-                                                                    MinHeight="0"
-                                                                    Padding="0"
-                                                                    Tag="SubtaskDeleteButton"
-                                                                    VerticalAlignment="Center"
-                                                                    Opacity="0"
-                                                                    IsHitTestVisible="False"
-                                                                    Click="SubtaskRowDelete_Click"
-                                                                    Style="{StaticResource LinkButtonStyle}">
-                                                                    <FontIcon
-                                                                        Glyph="&#xE711;"
-                                                                        FontSize="8"
-                                                                        Foreground="{ThemeResource TextMutedBrush}" />
-                                                                </Button>
-                                                            </StackPanel>
+                                                                FontSize="10"
+                                                                Foreground="{x:Bind helpers:Bind.DueBrush(IsOverdue), Mode=OneWay}"
+                                                                Text="{x:Bind DueText, Mode=OneWay}"
+                                                                Visibility="{x:Bind helpers:Bind.Visible(DueText), Mode=OneWay}" />
                                                         </Grid>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>

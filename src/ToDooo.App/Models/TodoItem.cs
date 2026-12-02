@@ -101,7 +101,33 @@ public partial class TodoItem : ObservableObject
     [ObservableProperty]
     private bool subtaskAddActive;
 
+    /// <summary>是否将已完成子任务折叠到顶部汇总条中。</summary>
+    [ObservableProperty]
+    private bool hideCompletedSubtasks;
+
+    /// <summary>在隐藏已完成子任务模式下，是否临时展开查看已完成子任务。</summary>
+    [ObservableProperty]
+    private bool completedSubtasksPeeking;
+
     public ObservableCollection<SubtaskItem> Subtasks { get; } = new();
+
+    public IEnumerable<SubtaskItem> VisibleSubtasks =>
+        HideCompletedSubtasks && !CompletedSubtasksPeeking
+            ? Subtasks.Where(item => !item.IsDone)
+            : HideCompletedSubtasks && CompletedSubtasksPeeking
+                ? Subtasks.Where(item => item.IsDone).Concat(Subtasks.Where(item => !item.IsDone))
+                : Subtasks;
+
+    public bool ShowCompletedSubtaskFoldBar =>
+        HideCompletedSubtasks && SubtaskDoneCount > 0;
+
+    public string CompletedSubtaskFoldText =>
+        CompletedSubtasksPeeking
+            ? $"已完成 ({SubtaskDoneCount})"
+            : $"已折叠 {SubtaskDoneCount} 项已完成子任务";
+
+    public string CompletedSubtaskFoldGlyph =>
+        CompletedSubtasksPeeking ? "\uE70E" : "\uE70D";
 
     public bool HasNote => !string.IsNullOrWhiteSpace(Note);
 
@@ -159,11 +185,27 @@ public partial class TodoItem : ObservableObject
         OnPropertyChanged(nameof(RecurrenceText));
     }
 
+    partial void OnHideCompletedSubtasksChanged(bool value)
+    {
+        if (!value)
+        {
+            CompletedSubtasksPeeking = false;
+        }
+
+        RaiseSubtasksChanged();
+    }
+
+    partial void OnCompletedSubtasksPeekingChanged(bool value) => RaiseSubtasksChanged();
+
     public void RaiseSubtasksChanged()
     {
         OnPropertyChanged(nameof(HasSubtasks));
         OnPropertyChanged(nameof(SubtaskDoneCount));
         OnPropertyChanged(nameof(SubtaskProgressText));
+        OnPropertyChanged(nameof(VisibleSubtasks));
+        OnPropertyChanged(nameof(ShowCompletedSubtaskFoldBar));
+        OnPropertyChanged(nameof(CompletedSubtaskFoldText));
+        OnPropertyChanged(nameof(CompletedSubtaskFoldGlyph));
     }
 
     public TodoItem CreateNextOccurrence(DateTime nextDue)

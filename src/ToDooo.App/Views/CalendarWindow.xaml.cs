@@ -2231,7 +2231,8 @@ public sealed partial class CalendarWindow : UserControl
 
     private async Task PromptCompleteParentAsync(TodoItem parent)
     {
-        if (Root.XamlRoot is null || _viewModel is null || _settings is null || _previewOpen)
+        if (Root.XamlRoot is null || _viewModel is null || _previewOpen ||
+            _settings?.Current.PromptToCompleteParentTask != true)
         {
             return;
         }
@@ -3990,7 +3991,7 @@ public sealed partial class CalendarWindow : UserControl
     private void RightPanelToggle_Click(object sender, RoutedEventArgs e) =>
         SetRightPanelCollapsed(!_rightPanelCollapsed);
 
-    private void SetRightPanelCollapsed(bool collapsed, bool refresh = true, bool notifyHost = true)
+    private void SetRightPanelCollapsed(bool collapsed)
     {
         if (_rightPanelCollapsed == collapsed || _calendarWidthDuringDrawerResize is not null)
         {
@@ -4048,10 +4049,7 @@ public sealed partial class CalendarWindow : UserControl
                 RightDrawerHost.Visibility = Visibility.Collapsed;
                 drawerVisual.Properties.InsertVector3("Translation", Vector3.Zero);
                 drawerVisual.Opacity = 1f;
-                if (notifyHost)
-                {
-                    RightPanelCollapsedChanged?.Invoke(this, true);
-                }
+                RightPanelCollapsedChanged?.Invoke(this, true);
             });
 
             drawerVisual.StartAnimation("Translation", slideAnim);
@@ -4068,10 +4066,7 @@ public sealed partial class CalendarWindow : UserControl
         RightPanelCollapsedChanged?.Invoke(this, false);
 
         // 展开时只需保证右栏有内容，不必重建整块月历（那会白闪一下）。
-        if (refresh)
-        {
-            ShowDetailsForSelected();
-        }
+        ShowDetailsForSelected();
 
         var openEase = compositor.CreateCubicBezierEasingFunction(
             new Vector2(0.16f, 1f),
@@ -4183,7 +4178,9 @@ public sealed partial class CalendarWindow : UserControl
             _calendarWidthDuringDrawerResize is null &&
             e.NewSize.Width < AutoCollapseWidthLogical)
         {
-            SetRightPanelCollapsed(true, refresh: false, notifyHost: false);
+            // 这条路径不调整宿主宽度，不会收到 AwaitDrawerResize；直接收起侧栏，
+            // 让月历的星号列立即占满客户区，避免把窄窗口下量到的列宽锁住。
+            ApplySavedDrawerState(collapsed: true);
         }
 
         var widthChanged = Math.Abs(e.NewSize.Width - _lastLayoutWidth) >= 4;

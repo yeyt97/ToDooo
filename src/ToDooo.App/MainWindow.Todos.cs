@@ -492,14 +492,9 @@ public sealed partial class MainWindow : Window
     private void RestoreExpandedSubtasks()
     {
         var saved = _settings.Current.ExpandedSubtaskTodoIds;
-        var hidden = _settings.Current.HideCompletedSubtaskTodoIds;
-        var expandedSet = saved is { Count: > 0 } ? new HashSet<long>(saved) : null;
-        var hiddenSet = hidden is { Count: > 0 } ? new HashSet<long>(hidden) : null;
-
-        if (expandedSet is null && hiddenSet is null)
-        {
-            return;
-        }
+        var expandedSet = saved?.ToHashSet();
+        var foldedSet = _settings.Current.HideCompletedSubtaskTodoIds?.ToHashSet();
+        var unfoldedSet = _settings.Current.UnfoldCompletedSubtaskTodoIds?.ToHashSet();
 
         foreach (var item in ViewModel.AllItems)
         {
@@ -508,9 +503,13 @@ public sealed partial class MainWindow : Window
                 item.SubtasksExpanded = true;
             }
 
-            if (hiddenSet is not null && item.HasSubtasks && hiddenSet.Contains(item.Id))
+            if (foldedSet?.Contains(item.Id) == true)
             {
-                item.HideCompletedSubtasks = true;
+                item.CompletedSubtasksFoldOverride = true;
+            }
+            else if (unfoldedSet?.Contains(item.Id) == true)
+            {
+                item.CompletedSubtasksFoldOverride = false;
             }
         }
 
@@ -524,7 +523,11 @@ public sealed partial class MainWindow : Window
             .Select(item => item.Id)
             .ToList();
         _settings.Current.HideCompletedSubtaskTodoIds = ViewModel.AllItems
-            .Where(item => item.HasSubtasks && item.HideCompletedSubtasks)
+            .Where(item => item.CompletedSubtasksFoldOverride == true)
+            .Select(item => item.Id)
+            .ToList();
+        _settings.Current.UnfoldCompletedSubtaskTodoIds = ViewModel.AllItems
+            .Where(item => item.CompletedSubtasksFoldOverride == false)
             .Select(item => item.Id)
             .ToList();
         _settings.Save();
@@ -608,8 +611,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        item.HideCompletedSubtasks = !item.HideCompletedSubtasks;
-        if (!item.HideCompletedSubtasks && ReferenceEquals(_peekingCompletedSubtasksItem, item))
+        item.CompletedSubtasksFoldOverride = !item.IsCompletedSubtasksFolded;
+        if (ReferenceEquals(_peekingCompletedSubtasksItem, item))
         {
             CollapseCompletedSubtasksPeek();
         }
@@ -683,7 +686,8 @@ public sealed partial class MainWindow : Window
             {
                 var done = box.IsChecked == true;
                 ViewModel.SetSubtaskDone(item, subtask, done);
-                if (done && !item.IsDone && item.Subtasks.Count > 0 && item.Subtasks.All(s => s.IsDone))
+                if (_settings.Current.PromptToCompleteParentTask && done && !item.IsDone &&
+                    item.Subtasks.Count > 0 && item.Subtasks.All(s => s.IsDone))
                 {
                     var dialog = CreateCardDialog(
                         "子任务已全部完成",
@@ -1258,9 +1262,9 @@ public sealed partial class MainWindow : Window
                 hideCompletedItem.Visibility = _menuItem.HasSubtasks
                     ? Visibility.Visible
                     : Visibility.Collapsed;
-                hideCompletedItem.Text = _menuItem.HideCompletedSubtasks
-                    ? "显示已完成子任务"
-                    : "隐藏已完成子任务";
+                hideCompletedItem.Text = _menuItem.IsCompletedSubtasksFolded
+                    ? "展开已完成子任务"
+                    : "折叠已完成子任务";
             }
             else if (entry is MenuFlyoutItem { Text: "10 分钟后再提醒" } snooze)
             {

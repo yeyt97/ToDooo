@@ -178,8 +178,15 @@ public sealed class AppSettings
     /// <summary>保持展开子任务的待办 ID 列表，重启后自动恢复展开状态。</summary>
     public List<long> ExpandedSubtaskTodoIds { get; set; } = new();
 
-    /// <summary>开启「隐藏已完成子任务」的待办 ID 列表，重启后自动恢复。</summary>
+    /// <summary>开启「折叠已完成子任务」的待办 ID 列表，重启后自动恢复。</summary>
     public List<long> HideCompletedSubtaskTodoIds { get; set; } = new();
+
+    /// <summary>手动保持已完成子任务展开的待办 ID。</summary>
+    public List<long> UnfoldCompletedSubtaskTodoIds { get; set; } = new();
+
+    public bool AutoFoldCompletedSubtasks { get; set; } = true;
+
+    public bool PromptToCompleteParentTask { get; set; } = true;
 
     /// <summary>
     /// 是否启用 iCloud 日历同步。关闭即纯离线：只用本地日历数据，不发任何网络请求。

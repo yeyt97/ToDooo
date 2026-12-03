@@ -71,6 +71,7 @@ public sealed partial class MainWindow : Window
 
         InitializeComponent();
         ThemePalette.ApplyTextControlPalette(Root.Resources);
+        TodoItem.AutoFoldCompletedSubtasks = _settings.Current.AutoFoldCompletedSubtasks;
         ViewModel.Load();
         RestoreExpandedSubtasks();
         if (Enum.IsDefined(typeof(TodoFilter), _settings.Current.DefaultTab))
@@ -911,6 +912,19 @@ public sealed partial class MainWindow : Window
 
         // 颜色标签开关会影响卡片色条（x:Bind 读静态属性），需要让卡片重建一次才生效。
         Bind.ColorTagsVisible = _settings.Current.ColorTagsEnabled;
+        var autoFoldCompletedSubtasks = _settings.Current.AutoFoldCompletedSubtasks;
+        if (TodoItem.AutoFoldCompletedSubtasks != autoFoldCompletedSubtasks)
+        {
+            CollapseCompletedSubtasksPeek();
+            TodoItem.AutoFoldCompletedSubtasks = autoFoldCompletedSubtasks;
+            foreach (var item in ViewModel.AllItems)
+            {
+                if (item.HasSubtasks)
+                {
+                    item.RaiseSubtasksChanged();
+                }
+            }
+        }
         UpdateTagVisuals();
         ViewModel.RefreshCardVisuals();
 

@@ -104,6 +104,8 @@ public sealed partial class SettingsWindow : Window
             ? Visibility.Visible
             : Visibility.Collapsed;
         DefaultTabBox.SelectedIndex = Math.Clamp(settings.Current.DefaultTab, 0, 3);
+        AutoFoldSubtasksToggle.IsOn = settings.Current.AutoFoldCompletedSubtasks;
+        PromptCompleteParentToggle.IsOn = settings.Current.PromptToCompleteParentTask;
         HotkeyBox.SelectedIndex = Math.Clamp(settings.Current.GlobalHotkeyMode, 0, 3);
         QuickAddHotkeyBox.SelectedIndex = Math.Clamp(settings.Current.QuickAddHotkeyMode, 0, 3);
         DeleteModeBox.SelectedIndex = settings.Current.ConfirmBeforeDelete ? 1 : 0;
@@ -1425,6 +1427,29 @@ public sealed partial class SettingsWindow : Window
         }
 
         _settings.Current.DefaultTab = DefaultTabBox.SelectedIndex;
+        _settings.Save();
+    }
+
+    private void AutoFoldSubtasksToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || _settings.Current.AutoFoldCompletedSubtasks == AutoFoldSubtasksToggle.IsOn)
+        {
+            return;
+        }
+
+        _settings.Current.AutoFoldCompletedSubtasks = AutoFoldSubtasksToggle.IsOn;
+        _settings.Save();
+        _settingsChanged();
+    }
+
+    private void PromptCompleteParentToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || _settings.Current.PromptToCompleteParentTask == PromptCompleteParentToggle.IsOn)
+        {
+            return;
+        }
+
+        _settings.Current.PromptToCompleteParentTask = PromptCompleteParentToggle.IsOn;
         _settings.Save();
     }
 

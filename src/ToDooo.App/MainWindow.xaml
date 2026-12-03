@@ -430,7 +430,7 @@
                                         <MenuFlyout Opening="RowFlyout_Opening" Closed="RowFlyout_Closed">
                                             <MenuFlyoutItem Text="编辑…" Click="RowEdit_Click" />
                                             <MenuFlyoutItem Text="添加子任务" Click="RowAddSubtask_Click" />
-                                            <MenuFlyoutItem Tag="ToggleHideCompletedSubtasks" Text="隐藏已完成子任务" Click="RowToggleHideCompletedSubtasks_Click" />
+                                            <MenuFlyoutItem Tag="ToggleHideCompletedSubtasks" Text="折叠已完成子任务" Click="RowToggleHideCompletedSubtasks_Click" />
                                             <MenuFlyoutSubItem Text="截止时间">
                                                 <MenuFlyoutItem Text="今天" Click="RowDueToday_Click" />
                                                 <MenuFlyoutItem Text="明天" Click="RowDueTomorrow_Click" />

@@ -101,25 +101,30 @@ public partial class TodoItem : ObservableObject
     [ObservableProperty]
     private bool subtaskAddActive;
 
-    /// <summary>是否将已完成子任务折叠到顶部汇总条中。</summary>
-    [ObservableProperty]
-    private bool hideCompletedSubtasks;
+    public static bool AutoFoldCompletedSubtasks { get; set; } = true;
 
-    /// <summary>在隐藏已完成子任务模式下，是否临时展开查看已完成子任务。</summary>
+    /// <summary>手动折叠或展开；未指定时跟随全局设置。</summary>
+    [ObservableProperty]
+    private bool? completedSubtasksFoldOverride;
+
+    /// <summary>在折叠已完成子任务模式下，是否临时展开查看已完成子任务。</summary>
     [ObservableProperty]
     private bool completedSubtasksPeeking;
 
     public ObservableCollection<SubtaskItem> Subtasks { get; } = new();
 
+    public bool IsCompletedSubtasksFolded =>
+        CompletedSubtasksFoldOverride ?? AutoFoldCompletedSubtasks;
+
     public IEnumerable<SubtaskItem> VisibleSubtasks =>
-        HideCompletedSubtasks && !CompletedSubtasksPeeking
+        IsCompletedSubtasksFolded && !CompletedSubtasksPeeking
             ? Subtasks.Where(item => !item.IsDone)
-            : HideCompletedSubtasks && CompletedSubtasksPeeking
+            : IsCompletedSubtasksFolded && CompletedSubtasksPeeking
                 ? Subtasks.Where(item => item.IsDone).Concat(Subtasks.Where(item => !item.IsDone))
                 : Subtasks;
 
     public bool ShowCompletedSubtaskFoldBar =>
-        HideCompletedSubtasks && SubtaskDoneCount > 0;
+        IsCompletedSubtasksFolded && SubtaskDoneCount > 0;
 
     public string CompletedSubtaskFoldText =>
         CompletedSubtasksPeeking
@@ -185,9 +190,9 @@ public partial class TodoItem : ObservableObject
         OnPropertyChanged(nameof(RecurrenceText));
     }
 
-    partial void OnHideCompletedSubtasksChanged(bool value)
+    partial void OnCompletedSubtasksFoldOverrideChanged(bool? value)
     {
-        if (!value)
+        if (!IsCompletedSubtasksFolded)
         {
             CompletedSubtasksPeeking = false;
         }

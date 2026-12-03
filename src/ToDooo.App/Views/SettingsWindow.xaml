@@ -670,6 +670,51 @@
                             </Grid>
                         </Border>
 
+                        <!--  已完成子任务自动折叠  -->
+                        <Border Style="{StaticResource SettingCard}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="自动折叠已完成子任务" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="开启后，只要有已完成子任务，就自动折叠到列表顶部。" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="AutoFoldSubtasksToggle"
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="自动折叠已完成子任务"
+                                    OffContent="关闭"
+                                    OnContent="开启"
+                                    Toggled="AutoFoldSubtasksToggle_Toggled" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingCard}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="询问是否完成主任务" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="勾完最后一条子任务时，弹窗询问是否同时完成主任务。" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="PromptCompleteParentToggle"
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="询问是否完成主任务"
+                                    OffContent="关闭"
+                                    OnContent="开启"
+                                    Toggled="PromptCompleteParentToggle_Toggled" />
+                            </Grid>
+                        </Border>
+
                         <Border Style="{StaticResource SettingCard}">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>

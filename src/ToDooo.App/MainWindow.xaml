@@ -425,7 +425,8 @@
                                     Style="{StaticResource TodoCardBorderStyle}"
                                     PointerEntered="TodoCard_PointerEntered"
                                     PointerExited="TodoCard_PointerExited"
-                                    PointerPressed="TodoCard_PointerPressed">
+                                    PointerPressed="TodoCard_PointerPressed"
+                                    Tapped="TodoCard_Tapped">
                                     <Border.ContextFlyout>
                                         <MenuFlyout Opening="RowFlyout_Opening" Closed="RowFlyout_Closed">
                                             <MenuFlyoutItem Text="编辑…" Click="RowEdit_Click" />
@@ -484,7 +485,7 @@
                                             Spacing="3"
                                             VerticalAlignment="Center"
                                             Opacity="{x:Bind helpers:Bind.DoneOpacity(IsDone), Mode=OneWay}">
-                                            <Grid Tag="TaskTitleArea">
+                                            <Grid Background="Transparent">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
@@ -500,6 +501,7 @@
                                                 <TextBlock
                                                     Grid.Column="1"
                                                     Tag="TaskTitleText"
+                                                    HorizontalAlignment="Left"
                                                     DoubleTapped="TodoTitle_DoubleTapped"
                                                     Text="{x:Bind Title, Mode=OneWay}"
                                                     FontSize="13"
@@ -559,18 +561,17 @@
 
                                         <Button
                                             Grid.Column="4"
-                                            AutomationProperties.Name="{x:Bind helpers:Bind.SubtaskToggleName(SubtasksExpanded), Mode=OneWay}"
-                                            ToolTipService.ToolTip="{x:Bind helpers:Bind.SubtaskToggleName(SubtasksExpanded), Mode=OneWay}"
+                                            AutomationProperties.Name="添加子任务"
+                                            ToolTipService.ToolTip="添加子任务"
                                             Margin="2,0,0,0"
                                             Padding="4,2,6,2"
                                             VerticalAlignment="Center"
                                             HorizontalAlignment="Right"
                                             Style="{StaticResource SubtaskToggleStyle}"
-                                            Click="SubtaskToggle_Click"
-                                            PointerEntered="SubtaskProgress_PointerEntered"
-                                            PointerExited="SubtaskProgress_PointerExited"
-                                            Visibility="{x:Bind helpers:Bind.VisibleWhen(HasSubtasks), Mode=OneWay}">
-                                            <Grid>
+                                            Click="SubtaskQuickAdd_Click"
+                                            PointerEntered="SubtaskQuickAdd_PointerEntered"
+                                            PointerExited="SubtaskQuickAdd_PointerExited">
+                                            <Grid MinWidth="18">
                                                 <TextBlock
                                                     Tag="SubtaskProgressText"
                                                     HorizontalAlignment="Center"
@@ -578,15 +579,16 @@
                                                     FontSize="11"
                                                     FontWeight="SemiBold"
                                                     Foreground="{ThemeResource TextSecondaryBrush}"
-                                                    Text="{x:Bind SubtaskProgressText, Mode=OneWay}" />
+                                                    Text="{x:Bind SubtaskProgressText, Mode=OneWay}"
+                                                    Visibility="{x:Bind helpers:Bind.VisibleWhen(HasSubtasks), Mode=OneWay}" />
                                                 <FontIcon
-                                                    Tag="SubtaskProgressChevron"
+                                                    Tag="SubtaskQuickAddIcon"
                                                     HorizontalAlignment="Center"
                                                     VerticalAlignment="Center"
                                                     FontSize="10"
                                                     Foreground="{ThemeResource TextPrimaryBrush}"
                                                     Opacity="0"
-                                                    Glyph="{x:Bind helpers:Bind.SubtaskHoverGlyph(SubtasksExpanded), Mode=OneWay}" />
+                                                    Glyph="&#xE710;" />
                                             </Grid>
                                         </Button>
 
@@ -596,9 +598,7 @@
                                             Grid.ColumnSpan="3"
                                             Tag="SubtaskArea"
                                             Margin="0,2,0,0"
-                                            PointerEntered="SubtaskListArea_PointerEntered"
-                                            PointerExited="SubtaskListArea_PointerExited"
-                                            Visibility="{x:Bind helpers:Bind.VisibleWhen(SubtasksExpanded), Mode=OneWay}">
+                                            Visibility="{x:Bind helpers:Bind.VisibleWhen(CanExpandSubtasks, SubtasksExpanded), Mode=OneWay}">
                                             <Button
                                                 AutomationProperties.Name="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}"
                                                 Tag="CompletedSubtaskFoldBar"

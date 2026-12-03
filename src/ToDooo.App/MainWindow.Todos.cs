@@ -471,20 +471,44 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SubtaskToggle_Click(object sender, RoutedEventArgs e)
+    private bool _cardPressedWhileRenaming;
+
+    // 主任务和子任务行的留白都可点击；文字和控件保留各自的行为。
+    private void TodoCard_Tapped(object sender, TappedRoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: TodoItem item })
+        var pressedWhileRenaming = _cardPressedWhileRenaming;
+        _cardPressedWhileRenaming = false;
+        if (pressedWhileRenaming ||
+            sender is not Border { DataContext: TodoItem { HasSubtasks: true } item } card ||
+            HasMultiSelection)
         {
             return;
         }
 
+        for (var source = e.OriginalSource as DependencyObject;
+             source is not null && !ReferenceEquals(source, card);
+             source = VisualTreeHelper.GetParent(source))
+        {
+            if (source is ButtonBase or TextBox or TextBlock or FontIcon ||
+                source is FrameworkElement { Tag: "RowTagBar" })
+            {
+                return;
+            }
+        }
+
+        e.Handled = true;
+        ToggleSubtaskExpansion(item);
+    }
+
+    private void ToggleSubtaskExpansion(TodoItem item)
+    {
         if (item.SubtasksExpanded)
         {
             CommitSubtaskAddDraft();
         }
 
         item.SubtasksExpanded = !item.SubtasksExpanded;
-        ResetSubtaskDragGuardIfCollapsed(item);
+        CloseSubtaskComposerIfCollapsed(item);
         ViewModel.NotifySubtaskExpansionChanged();
         SaveExpandedSubtasks();
     }
@@ -620,7 +644,7 @@ public sealed partial class MainWindow : Window
         SaveExpandedSubtasks();
     }
 
-    private void ResetSubtaskDragGuardIfCollapsed(TodoItem item)
+    private void CloseSubtaskComposerIfCollapsed(TodoItem item)
     {
         if (item.SubtasksExpanded)
         {
@@ -628,23 +652,23 @@ public sealed partial class MainWindow : Window
         }
 
         item.SubtaskAddActive = false;
+    }
 
-        // 子任务区随收起消失时 PointerExited 不一定会到，手动把拖动开关还原。
-        _pointerOverSubtasks = false;
-        if (!_subtaskDragActive)
+    private void SubtaskQuickAdd_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: TodoItem item })
         {
-            TodoList.CanDragItems = true;
-            TodoList.CanReorderItems = true;
+            StartSubtaskAdd(item);
         }
     }
 
-    private void SubtaskProgress_PointerEntered(object sender, PointerRoutedEventArgs e) =>
-        SetSubtaskProgressHover(sender, hovered: true);
+    private void SubtaskQuickAdd_PointerEntered(object sender, PointerRoutedEventArgs e) =>
+        SetSubtaskQuickAddHover(sender, hovered: true);
 
-    private void SubtaskProgress_PointerExited(object sender, PointerRoutedEventArgs e) =>
-        SetSubtaskProgressHover(sender, hovered: false);
+    private void SubtaskQuickAdd_PointerExited(object sender, PointerRoutedEventArgs e) =>
+        SetSubtaskQuickAddHover(sender, hovered: false);
 
-    private static void SetSubtaskProgressHover(object sender, bool hovered)
+    private static void SetSubtaskQuickAddHover(object sender, bool hovered)
     {
         if (sender is not DependencyObject root)
         {
@@ -656,9 +680,9 @@ public sealed partial class MainWindow : Window
             text.Opacity = hovered ? 0 : 1;
         }
 
-        if (FindTaggedChild<FontIcon>(root, "SubtaskProgressChevron") is { } chevron)
+        if (FindTaggedChild<FontIcon>(root, "SubtaskQuickAddIcon") is { } icon)
         {
-            chevron.Opacity = hovered ? 1 : 0;
+            icon.Opacity = hovered ? 1 : 0;
         }
     }
 
@@ -707,44 +731,13 @@ public sealed partial class MainWindow : Window
 
     private SubtaskItem? _draggedSubtask;
     private TodoItem? _draggedOwner;
-    private bool _pointerOverSubtasks;
-
-    // 指针在子任务区域时先禁掉外层列表的拖动，否则会变成拖动整张卡片。
-    private void SubtaskListArea_PointerEntered(object sender, PointerRoutedEventArgs e)
-    {
-        _pointerOverSubtasks = true;
-        TodoList.CanDragItems = false;
-        TodoList.CanReorderItems = false;
-    }
-
-    private void SubtaskListArea_PointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        if (sender is UIElement area)
-        {
-            var point = e.GetCurrentPoint(area).Position;
-            if (point.X >= 0 && point.Y >= 0 &&
-                point.X <= area.RenderSize.Width && point.Y <= area.RenderSize.Height)
-            {
-                return;
-            }
-        }
-
-        // 子任务拖到列表外时指针会离开这个区域，但拖动还没结束，别急着把列表拖动打开。
-        if (_subtaskDragActive)
-        {
-            return;
-        }
-
-        _pointerOverSubtasks = false;
-        TodoList.CanDragItems = true;
-        TodoList.CanReorderItems = true;
-    }
 
     private List<TodoItem>? _pendingReorderSnapshot;
 
     private void TodoList_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
     {
-        if (_pointerOverSubtasks || _subtaskDragActive || _pressOnSubtask)
+        // 按起点区分主卡片和子任务，不用悬停状态全局关闭拖动。
+        if (_subtaskDragActive || _pressOnSubtask)
         {
             e.Cancel = true;
             return;
@@ -882,9 +875,6 @@ public sealed partial class MainWindow : Window
         _draggedSubtask = null;
         _draggedOwner = null;
         _subtaskDragActive = false;
-        _pointerOverSubtasks = false;
-        TodoList.CanDragItems = true;
-        TodoList.CanReorderItems = true;
         _calendarHostWindow?.Calendar.EndExternalDrag();
     }
 
@@ -903,22 +893,6 @@ public sealed partial class MainWindow : Window
         // 顺序已经在 DragOver 里实时排好，这里只落库。
         ViewModel.CommitSubtaskOrder(item);
         _draggedSubtask = null;
-    }
-
-    private static bool IsInsideSubtask(DependencyObject? start)
-    {
-        var current = start;
-        while (current is not null)
-        {
-            if (current is FrameworkElement { DataContext: SubtaskItem })
-            {
-                return true;
-            }
-
-            current = VisualTreeHelper.GetParent(current);
-        }
-
-        return false;
     }
 
     private static bool IsInsideTagged(DependencyObject? start, string tag)
@@ -1174,7 +1148,7 @@ public sealed partial class MainWindow : Window
             item.SubtasksExpanded = expand;
             if (!expand)
             {
-                ResetSubtaskDragGuardIfCollapsed(item);
+                CloseSubtaskComposerIfCollapsed(item);
             }
         }
 
@@ -1600,7 +1574,7 @@ public sealed partial class MainWindow : Window
         if (!item.HasSubtasks && item.SubtasksExpanded)
         {
             item.SubtasksExpanded = false;
-            ResetSubtaskDragGuardIfCollapsed(item);
+            CloseSubtaskComposerIfCollapsed(item);
             ViewModel.NotifySubtaskExpansionChanged();
             SaveExpandedSubtasks();
         }

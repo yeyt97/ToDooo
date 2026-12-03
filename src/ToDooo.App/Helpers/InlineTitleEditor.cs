@@ -9,6 +9,7 @@ namespace ToDooo.Helpers;
 internal static class InlineTitleEditor
 {
     private static Action? _commitActive;
+    internal static TextBlock? ActiveTitle { get; private set; }
 
     internal static void CommitActive() => _commitActive?.Invoke();
 
@@ -45,6 +46,7 @@ internal static class InlineTitleEditor
             if (ReferenceEquals(_commitActive, commitAction))
             {
                 _commitActive = null;
+                ActiveTitle = null;
             }
 
             if (root is not null && outsidePressHandler is not null)
@@ -60,6 +62,7 @@ internal static class InlineTitleEditor
 
         commitAction = () => Finish(commit: true);
         _commitActive = commitAction;
+        ActiveTitle = title;
 
         if (root is not null)
         {

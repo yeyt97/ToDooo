@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using ToDooo.Helpers;
 using ToDooo.Interop;
 using ToDooo.Models;
 using ToDooo.Services;
@@ -67,6 +68,7 @@ public sealed partial class StickyNoteWindow : Window
     private int _slideTargetY;
     private long _slideStartTicks;
     private const double SlideDurationMs = 180.0;
+    private readonly SolidColorBrush _editorTextBrush = new();
 
     public string NoteId => _note.Id;
 
@@ -91,7 +93,12 @@ public sealed partial class StickyNoteWindow : Window
 
         InitializeComponent();
         Root.RequestedTheme = Appearance.ToElementTheme((ThemeMode)settings.Current.ThemeMode);
+        // 便签正文及其编辑状态使用独立画刷，不改变应用的共享文字色。
+        Root.Resources["TextControlForeground"] = _editorTextBrush;
+        Root.Resources["TextControlForegroundFocused"] = _editorTextBrush;
+        Root.Resources["TextControlForegroundPointerOver"] = _editorTextBrush;
         ThemePalette.ApplyTextControlPalette(Root.Resources);
+        EditorBox.Foreground = _editorTextBrush;
 
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(_hwnd));
@@ -538,6 +545,10 @@ public sealed partial class StickyNoteWindow : Window
     private void ApplyVisualTheme()
     {
         var dark = Appearance.IsDark((ThemeMode)_settings.Current.ThemeMode);
+        _editorTextBrush.Color = dark
+            ? Color.FromArgb(255, 0xD6, 0xD6, 0xD6)
+            : ((SolidColorBrush)Application.Current.Resources["TextPrimaryBrush"]).Color;
+
         var palette = StickyColorTheme.Resolve(_note.Color);
         var surfaceColor = dark ? palette.DarkSurface : palette.LightSurface;
 
@@ -583,6 +594,30 @@ public sealed partial class StickyNoteWindow : Window
         PinButton.Foreground = pinBrush;
         PinIcon.Foreground = pinBrush;
         ToolTipService.SetToolTip(PinButton, _note.Pinned ? "取消置顶" : "置顶");
+    }
+
+    private bool _editorComposing;
+
+    private void EditorBox_TextCompositionStarted(TextBox sender, TextCompositionStartedEventArgs args) =>
+        _editorComposing = true;
+
+    private void EditorBox_TextCompositionEnded(TextBox sender, TextCompositionEndedEventArgs args) =>
+        _editorComposing = false;
+
+    private void EditorBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Enter || _editorComposing || EditorBox.SelectionLength != 0 ||
+            Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) ||
+            StickyNumberedList.Enter(EditorBox.Text, EditorBox.SelectionStart) is not { } edit)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        EditorBox.Select(edit.Start, edit.Length);
+        EditorBox.SelectedText = edit.Replacement;
+        EditorBox.Select(edit.Start + edit.Replacement.Length, 0);
     }
 
     private void EditorBox_TextChanged(object sender, TextChangedEventArgs e)

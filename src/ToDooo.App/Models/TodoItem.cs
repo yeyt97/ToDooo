@@ -129,7 +129,7 @@ public partial class TodoItem : ObservableObject
     public string CompletedSubtaskFoldText =>
         CompletedSubtasksPeeking
             ? $"已完成 ({SubtaskDoneCount})"
-            : $"已折叠 {SubtaskDoneCount} 项已完成子任务";
+            : $"已折叠{SubtaskDoneCount}项";
 
     public string CompletedSubtaskFoldGlyph =>
         CompletedSubtasksPeeking ? "\uE70E" : "\uE70D";
@@ -140,6 +140,12 @@ public partial class TodoItem : ObservableObject
     public int SubtaskDoneCount => Subtasks.Count(item => item.IsDone);
 
     public string SubtaskProgressText => $"{SubtaskDoneCount}/{Subtasks.Count}";
+
+    /// <summary>
+    /// 点卡片空白处能否展开出子任务区。没有子任务时展开只会得到一条空的「添加子任务」行，
+    /// 所以只在确实有子任务、或有尚未落到数据里的草稿时才算可展开。
+    /// </summary>
+    public bool CanExpandSubtasks => HasSubtasks || SubtaskAddActive;
 
     public bool IsOverdue => !IsDone && DueAt is { } due && due < DateTime.Now;
 
@@ -202,9 +208,13 @@ public partial class TodoItem : ObservableObject
 
     partial void OnCompletedSubtasksPeekingChanged(bool value) => RaiseSubtasksChanged();
 
+    // 草稿输入框是否在场只影响空白处点击能否展开，不牵动子任务区的其他派生状态。
+    partial void OnSubtaskAddActiveChanged(bool value) => OnPropertyChanged(nameof(CanExpandSubtasks));
+
     public void RaiseSubtasksChanged()
     {
         OnPropertyChanged(nameof(HasSubtasks));
+        OnPropertyChanged(nameof(CanExpandSubtasks));
         OnPropertyChanged(nameof(SubtaskDoneCount));
         OnPropertyChanged(nameof(SubtaskProgressText));
         OnPropertyChanged(nameof(VisibleSubtasks));

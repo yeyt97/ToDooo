@@ -208,6 +208,9 @@
                     AutomationProperties.Name="便签内容"
                     PlaceholderText="记点什么…"
                     Style="{StaticResource StickyEditorTextBoxStyle}"
+                    PreviewKeyDown="EditorBox_PreviewKeyDown"
+                    TextCompositionStarted="EditorBox_TextCompositionStarted"
+                    TextCompositionEnded="EditorBox_TextCompositionEnded"
                     TextChanged="EditorBox_TextChanged" />
             </Grid>
         </Border>

@@ -274,6 +274,41 @@ public sealed class TodoViewModelTests : IDisposable
     }
 
     [Fact]
+    public void CanExpandSubtasks_TracksRealSubtasksAndDraft()
+    {
+        var item = new TodoItem { Title = "无子任务" };
+
+        // 没子任务时点空白处不该展开，否则只会得到一条空的添加行。
+        Assert.False(item.CanExpandSubtasks);
+
+        item.Subtasks.Add(new SubtaskItem { Title = "子任务", SortOrder = 0 });
+        Assert.True(item.CanExpandSubtasks);
+
+        // 撤销后槽位已在场，此时仍可展开，否则刚撤掉的草稿就再也点不回来。
+        item.SubtaskAddActive = true;
+        Assert.True(item.CanExpandSubtasks);
+
+        item.SubtaskAddActive = false;
+        item.Subtasks.Clear();
+        Assert.False(item.CanExpandSubtasks);
+    }
+
+    [Fact]
+    public void CanExpandSubtasks_RaisesPropertyChanged()
+    {
+        var item = new TodoItem { Title = "观察通知" };
+        var names = new List<string?>();
+        item.PropertyChanged += (_, e) => names.Add(e.PropertyName);
+
+        item.SubtaskAddActive = true;
+        Assert.Contains(nameof(TodoItem.CanExpandSubtasks), names);
+
+        names.Clear();
+        item.RaiseSubtasksChanged();
+        Assert.Contains(nameof(TodoItem.CanExpandSubtasks), names);
+    }
+
+    [Fact]
     public void ApplySubtasks_UpdatesAddsAndRemoves()
     {
         var item = new TodoItem { Title = "购物" };

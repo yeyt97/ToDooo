@@ -35,6 +35,10 @@ public sealed partial class MainWindow
             return;
         }
 
+        // 编辑器会在 Tapped 前提交；在按下时记住这次点击是否用于结束改名。
+        _cardPressedWhileRenaming = InlineTitleEditor.ActiveTitle is { } title &&
+            ReferenceEquals(title.XamlRoot, card.XamlRoot);
+
         var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(CoreVirtualKeyStates.Down);
         var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)

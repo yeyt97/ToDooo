@@ -143,7 +143,7 @@ public sealed partial class MainWindow : Window
         }
 
         var source = e.OriginalSource as DependencyObject;
-        _pressOnSubtask = IsInsideSubtask(source);
+        _pressOnSubtask = IsInsideTagged(source, "SubtaskArea");
 
         if (_subtaskAddBox is { } addBox &&
             !IsInsideTagged(source, "SubtaskAddBox") &&

@@ -90,8 +90,8 @@ public sealed class TrayIcon : IDisposable
             case NativeMethods.WM_LBUTTONUP:
                 ShowRequested?.Invoke();
                 break;
-            case NativeMethods.WM_CONTEXTMENU:
-            case NativeMethods.WM_RBUTTONUP:
+            case NativeMethods.WM_CONTEXTMENU when _usesVersion4:
+            case NativeMethods.WM_RBUTTONUP when !_usesVersion4:
                 MenuRequested?.Invoke();
                 break;
         }

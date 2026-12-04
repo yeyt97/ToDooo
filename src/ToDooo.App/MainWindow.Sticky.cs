@@ -162,8 +162,7 @@ public sealed partial class MainWindow
 
     private void ShowStickyPopupAboveTray(int screenX, int screenY)
     {
-        var popup = EnsureStickyPopup();
-        popup.ShowAboveScreenPoint(screenX, screenY);
+        EnsureStickyPopup().ShowAboveScreenPoint(screenX, screenY);
     }
 
     private void OpenStickyManager() => ShowStickyPopupBelowButton();

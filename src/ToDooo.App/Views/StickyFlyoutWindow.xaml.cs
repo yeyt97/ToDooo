@@ -201,6 +201,16 @@ public sealed partial class StickyFlyoutWindow : Window
 
     public void ShowAboveScreenPoint(int screenX, int screenY)
     {
+        if (IsPopupVisible)
+        {
+            if (NativeMethods.GetForegroundWindow() != _hwnd)
+            {
+                Activate();
+                NativeMethods.SetForegroundWindow(_hwnd);
+            }
+            return;
+        }
+
         PrepareContent();
         var work = DisplayArea.GetFromPoint(new PointInt32(screenX, screenY), DisplayAreaFallback.Nearest).WorkArea;
         _appWindow.Move(new PointInt32(work.X, work.Y));

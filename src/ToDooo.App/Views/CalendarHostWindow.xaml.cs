@@ -152,7 +152,7 @@ public sealed partial class CalendarHostWindow : Window
         CalendarPane.RefreshTheme();
     }
 
-    public bool IsMinimized => NativeMethods.IsIconic(_hwnd);
+    public void JumpToToday() => CalendarPane.JumpToToday();
 
     public void BringToFront()
     {

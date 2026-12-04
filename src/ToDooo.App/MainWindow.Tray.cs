@@ -41,7 +41,13 @@ public sealed partial class MainWindow : Window
     private void CreateTray()
     {
         _tray = new TrayIcon(_hwnd, tooltip: TrayTooltip("待办"));
-        _tray.ShowRequested += ShowFromTray;
+        _tray.ShowRequested += () =>
+        {
+            if (NativeMethods.GetForegroundWindow() != _hwnd)
+            {
+                ShowFromTray();
+            }
+        };
         _tray.MenuRequested += ShowTrayMenu;
         _tray.Add();
         RefreshSecondaryTrays();
@@ -54,7 +60,8 @@ public sealed partial class MainWindow : Window
             if (_calendarTray is null)
             {
                 _calendarTray = new TrayIcon(_hwnd, 2, NativeMethods.WM_CALENDAR_TRAY, TrayTooltip("日历"), "CalendarTray.ico");
-                _calendarTray.ShowRequested += () => _dispatcher.TryEnqueue(ShowCalendarFromTray);
+                _calendarTray.ShowRequested += () => _dispatcher.TryEnqueue(() => ShowCalendarFromTray());
+                _calendarTray.MenuRequested += () => QueueSecondaryTrayMenu(calendar: true);
             }
             _calendarTray.Add();
         }
@@ -69,7 +76,8 @@ public sealed partial class MainWindow : Window
             if (_stickyTray is null)
             {
                 _stickyTray = new TrayIcon(_hwnd, 3, NativeMethods.WM_STICKY_TRAY, TrayTooltip("便签管理"), "StickyTray.ico");
-                _stickyTray.ShowRequested += ShowStickyFromTray;
+                _stickyTray.ShowRequested += ToggleStickyFromTray;
+                _stickyTray.MenuRequested += () => QueueSecondaryTrayMenu(calendar: false);
             }
             _stickyTray.Add();
         }
@@ -80,7 +88,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ShowStickyFromTray()
+    private void ToggleStickyFromTray()
     {
         if (NativeMethods.GetCursorPos(out var cursor))
         {
@@ -89,42 +97,101 @@ public sealed partial class MainWindow : Window
                 if (_stickyPopup is { IsPopupVisible: true } popup)
                 {
                     popup.HidePopup();
+                    return;
                 }
-                else
-                {
-                    ShowStickyPopupAboveTray(cursor.X, cursor.Y);
-                }
+
+                ShowStickyPopupAboveTray(cursor.X, cursor.Y);
             });
         }
     }
 
-    private bool _calendarTrayTogglePending;
+    private bool _calendarTrayShowPending;
+    private bool _calendarTrayTodayPending;
 
-    private void ShowCalendarFromTray()
+    private void ShowCalendarFromTray(bool jumpToToday = false)
     {
         if (_calendarAnimating)
         {
-            _calendarTrayTogglePending = !_calendarTrayTogglePending;
+            _calendarTrayShowPending = true;
+            _calendarTrayTodayPending |= jumpToToday;
             return;
         }
 
         _calendarHiddenWithWindow = false;
-        if (_calendarExpanded && _calendarHostWindow is { IsMinimized: true } calendar)
+        if (!_calendarExpanded)
         {
-            calendar.BringToFront();
+            SetCalendarExpanded(true, fromTray: true);
             return;
         }
 
-        SetCalendarExpanded(!_calendarExpanded, fromTray: true);
+        if (_calendarHostWindow is { } calendar)
+        {
+            if (jumpToToday)
+            {
+                calendar.JumpToToday();
+            }
+            calendar.BringToFront();
+        }
     }
 
     private void FinishCalendarAnimation()
     {
         _calendarAnimating = false;
-        if (_calendarTrayTogglePending)
+        if (_calendarTrayShowPending)
         {
-            _calendarTrayTogglePending = false;
-            ShowCalendarFromTray();
+            var jumpToToday = _calendarTrayTodayPending;
+            _calendarTrayShowPending = false;
+            _calendarTrayTodayPending = false;
+            ShowCalendarFromTray(jumpToToday);
+        }
+    }
+
+    private void QueueSecondaryTrayMenu(bool calendar)
+    {
+        if (NativeMethods.GetCursorPos(out var point))
+        {
+            _dispatcher.TryEnqueue(() => ShowSecondaryTrayMenu(calendar, point));
+        }
+    }
+
+    private void ShowSecondaryTrayMenu(bool calendar, NativeMethods.POINT point)
+    {
+        var menu = NativeMethods.CreatePopupMenu();
+        if (menu == IntPtr.Zero)
+        {
+            return;
+        }
+
+        int command;
+        try
+        {
+            NativeMethods.AppendMenuW(menu, NativeMethods.MF_STRING, 1, calendar ? "显示日历" : "便签管理");
+            NativeMethods.AppendMenuW(menu, NativeMethods.MF_STRING, 2, calendar ? "回到今天" : "新建便签");
+            NativeMethods.SetForegroundWindow(_hwnd);
+            command = NativeMethods.TrackPopupMenuEx(menu,
+                NativeMethods.TPM_RETURNCMD | NativeMethods.TPM_RIGHTBUTTON | NativeMethods.TPM_NONOTIFY,
+                point.X, point.Y, _hwnd, IntPtr.Zero);
+        }
+        finally
+        {
+            NativeMethods.DestroyMenu(menu);
+            NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_NULL, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        switch (command)
+        {
+            case 1 when calendar:
+                ShowCalendarFromTray();
+                break;
+            case 2 when calendar:
+                ShowCalendarFromTray(jumpToToday: true);
+                break;
+            case 1:
+                ShowStickyPopupAboveTray(point.X, point.Y);
+                break;
+            case 2:
+                CreateAndOpenStickyNote(null);
+                break;
         }
     }
 
@@ -188,7 +255,7 @@ public sealed partial class MainWindow : Window
             Text = "显示日历",
             Icon = new FontIcon { Glyph = "\uE787" },
         };
-        calendarItem.Click += (_, _) => CalendarButton_Click(this, new RoutedEventArgs());
+        calendarItem.Click += (_, _) => ShowCalendarFromTray();
 
         NativeMethods.GetCursorPos(out var screenCursor);
         var stickyManagerItem = new MenuFlyoutItem
@@ -260,7 +327,7 @@ public sealed partial class MainWindow : Window
                 ShowFromTray();
                 break;
             case 2:
-                CalendarButton_Click(this, new RoutedEventArgs());
+                ShowCalendarFromTray();
                 break;
             case 5:
                 ShowStickyPopupAboveTray(point.X, point.Y);

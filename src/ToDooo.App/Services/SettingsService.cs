@@ -49,6 +49,16 @@ public sealed class AppSettings
     /// <summary>启动应用时自动打开日历窗口（无视上次退出前是否收起）。</summary>
     public bool CalendarOpenOnStartup { get; set; }
 
+    public bool AutomaticBackupEnabled { get; set; }
+
+    public int BackupIntervalHours { get; set; } = 24;
+
+    public string BackupDirectory { get; set; } = string.Empty;
+
+    public bool CalendarTrayEnabled { get; set; }
+
+    public bool StickyTrayEnabled { get; set; }
+
     /// <summary>
     /// 月视图的月份提示样式：
     /// 0 = 关闭；1 = 顶部胶囊（默认）；2 = 背景水印（随各月日历滚动）。

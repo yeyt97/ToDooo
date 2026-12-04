@@ -50,6 +50,8 @@ internal static class NativeMethods
     public const int WM_NULL = 0x0000;
     public const int WM_APP = 0x8000;
     public const int WM_TRAY = WM_APP + 1;
+    public const int WM_CALENDAR_TRAY = WM_APP + 2;
+    public const int WM_STICKY_TRAY = WM_APP + 3;
 
     public const int HTCLIENT = 1;
     public const int HTCAPTION = 2;
@@ -88,6 +90,7 @@ internal static class NativeMethods
     public const uint NIF_ICON = 0x02;
     public const uint NIF_TIP = 0x04;
     public const uint NIF_INFO = 0x10;
+    public const uint NIF_SHOWTIP = 0x80;
 
     public const uint NIIF_INFO = 0x01;
     public const uint NOTIFYICON_VERSION_4 = 4;
@@ -183,6 +186,15 @@ internal static class NativeMethods
         public uint dwInfoFlags;
         public Guid guidItem;
         public IntPtr hBalloonIcon;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NOTIFYICONIDENTIFIER
+    {
+        public int cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public Guid guidItem;
     }
 
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -317,11 +329,17 @@ internal static class NativeMethods
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern bool Shell_NotifyIconW(uint message, ref NOTIFYICONDATAW data);
 
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    public static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER identifier, out RECT rect);
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr ExtractIconW(IntPtr instance, string exeFileName, int iconIndex);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     public static extern void SetCurrentProcessExplicitAppUserModelID(string appId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr LoadImageW(IntPtr instance, string name, uint type, int width, int height, uint flags);
 
     [DllImport("user32.dll")]
     public static extern bool DestroyIcon(IntPtr hIcon);

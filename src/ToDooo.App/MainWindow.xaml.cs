@@ -99,6 +99,7 @@ public sealed partial class MainWindow : Window
         BuildDoneRangeChips();
         UpdateFilterVisuals();
         UpdateTagVisuals();
+        Root.PreviewKeyDown += TagDrag_PreviewKeyDown;
 
         // 列表/滚动区会先把按下事件标记为已处理，贴边缩放要能看见这些被吞掉的事件。
         Root.AddHandler(
@@ -165,11 +166,16 @@ public sealed partial class MainWindow : Window
 
         CreateTray();
         ApplyGlobalHotkey();
-        StartupService.EnsureMatchesCurrentProcess();
+        // 隔离数据实例不应改写正式版的开机启动路径。
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TODOOO_DATA_DIR")))
+        {
+            StartupService.EnsureMatchesCurrentProcess();
+        }
         _reminder.LeadMinutes = _settings.Current.ReminderLeadMinutes;
         _reminder.Start();
         ScheduleUpdateCheck();
         ScheduleCalendarRefresh();
+        ConfigureBackupTimer();
     }
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _calendarRefreshTimer;
@@ -385,7 +391,10 @@ public sealed partial class MainWindow : Window
 
     private void ConfigureWindow()
     {
-        _appWindow.Title = "ToDooo";
+#if DEBUG
+        MainTitleText.Text = "ToDooo 测试版";
+#endif
+        _appWindow.Title = MainTitleText.Text;
         _appWindow.IsShownInSwitchers = false;
 
         if (_appWindow.Presenter is OverlappedPresenter presenter)
@@ -646,7 +655,7 @@ public sealed partial class MainWindow : Window
     private void CalendarButton_Click(object sender, RoutedEventArgs e) =>
         SetCalendarExpanded(!_calendarExpanded);
 
-    private void SetCalendarExpanded(bool expanded)
+    private void SetCalendarExpanded(bool expanded, bool fromTray = false)
     {
         if (_calendarAnimating || _calendarExpanded == expanded || _hwnd == IntPtr.Zero)
         {
@@ -680,10 +689,14 @@ public sealed partial class MainWindow : Window
             _settings.Save();
             UpdateCalendarButtonVisual();
 
-            _calendarHostWindow.ShowNextTo(_appWindow, () =>
+            var standalone = fromTray && (!NativeMethods.IsWindowVisible(_hwnd) || NativeMethods.IsIconic(_hwnd));
+            _calendarHostWindow.ShowNextTo(standalone ? null : _appWindow, () =>
             {
-                _calendarAnimating = false;
-                SyncDockedRects();
+                if (!standalone)
+                {
+                    SyncDockedRects();
+                }
+                FinishCalendarAnimation();
             });
             return;
         }
@@ -700,10 +713,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _calendarHostWindow.HideAnimated(() =>
-        {
-            _calendarAnimating = false;
-        });
+        _calendarHostWindow.HideAnimated(FinishCalendarAnimation);
     }
 
     private void UpdateCalendarButtonVisual()
@@ -834,7 +844,8 @@ public sealed partial class MainWindow : Window
             _settings,
             OnSettingsChanged,
             _calendarSync,
-            ExitApp);
+            ExitApp,
+            runBackup: RunBackupNowAsync);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.ShowOver(_appWindow);
         TopmostDialogIfDocked(_settingsWindow);
@@ -906,6 +917,8 @@ public sealed partial class MainWindow : Window
 
     private void OnSettingsChanged()
     {
+        RefreshSecondaryTrays();
+        ConfigureBackupTimer();
         ApplyAppearance();
         ApplyGlobalHotkey();
         RefreshTagButtonLabels();
@@ -949,6 +962,7 @@ public sealed partial class MainWindow : Window
         }
 
         _exiting = true;
+        _backupTimer?.Stop();
         WindowCloak.Cancel(_hwnd, reveal: false);
         _calendarAnimating = false;
         _calendarHostWindow?.ForceClose();
@@ -958,6 +972,8 @@ public sealed partial class MainWindow : Window
         ExpandDock();
         SavePosition();
         _tray?.Dispose();
+        _calendarTray?.Dispose();
+        _stickyTray?.Dispose();
         _reminder.Dispose();
         WindowAcrylic.DetachAndDispose(ref _acrylic, ref _backdropConfig);
         Application.Current.Exit();
@@ -984,6 +1000,14 @@ public sealed partial class MainWindow : Window
 
             case NativeMethods.WM_TRAY:
                 _tray?.HandleMessage(lParam);
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_CALENDAR_TRAY:
+                _calendarTray?.HandleMessage(lParam);
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_STICKY_TRAY:
+                _stickyTray?.HandleMessage(lParam);
                 return IntPtr.Zero;
 
             case NativeMethods.WM_CLOSE:
@@ -1136,6 +1160,8 @@ public sealed partial class MainWindow : Window
         if (msg == _taskbarCreatedMessage && _taskbarCreatedMessage != 0)
         {
             _tray?.ReAdd();
+            _calendarTray?.ReAdd();
+            _stickyTray?.ReAdd();
             return IntPtr.Zero;
         }
 

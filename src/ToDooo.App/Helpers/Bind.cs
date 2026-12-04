@@ -43,6 +43,8 @@ public static class Bind
     public static Visibility VisibleWhen(bool condition) =>
         condition ? Visibility.Visible : Visibility.Collapsed;
 
+    public static Visibility VisibleUnless(bool condition) => VisibleWhen(!condition);
+
     // 需要同时满足两个条件时才显示的场景（如「有子任务内容」且「已展开」）。
     public static Visibility VisibleWhen(bool condition, bool condition2) =>
         VisibleWhen(condition && condition2);

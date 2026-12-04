@@ -26,12 +26,106 @@ namespace ToDooo;
 
 public sealed partial class MainWindow : Window
 {
+    private TrayIcon? _calendarTray;
+    private TrayIcon? _stickyTray;
+
+    private static string TrayTooltip(string label)
+    {
+#if DEBUG
+        return $"ToDooo 测试版 · {label}";
+#else
+        return $"ToDooo · {label}";
+#endif
+    }
+
     private void CreateTray()
     {
-        _tray = new TrayIcon(_hwnd);
+        _tray = new TrayIcon(_hwnd, tooltip: TrayTooltip("待办"));
         _tray.ShowRequested += ShowFromTray;
         _tray.MenuRequested += ShowTrayMenu;
         _tray.Add();
+        RefreshSecondaryTrays();
+    }
+
+    private void RefreshSecondaryTrays()
+    {
+        if (_settings.Current.CalendarTrayEnabled)
+        {
+            if (_calendarTray is null)
+            {
+                _calendarTray = new TrayIcon(_hwnd, 2, NativeMethods.WM_CALENDAR_TRAY, TrayTooltip("日历"), "CalendarTray.ico");
+                _calendarTray.ShowRequested += () => _dispatcher.TryEnqueue(ShowCalendarFromTray);
+            }
+            _calendarTray.Add();
+        }
+        else
+        {
+            _calendarTray?.Dispose();
+            _calendarTray = null;
+        }
+
+        if (_settings.Current.StickyTrayEnabled)
+        {
+            if (_stickyTray is null)
+            {
+                _stickyTray = new TrayIcon(_hwnd, 3, NativeMethods.WM_STICKY_TRAY, TrayTooltip("便签管理"), "StickyTray.ico");
+                _stickyTray.ShowRequested += ShowStickyFromTray;
+            }
+            _stickyTray.Add();
+        }
+        else
+        {
+            _stickyTray?.Dispose();
+            _stickyTray = null;
+        }
+    }
+
+    private void ShowStickyFromTray()
+    {
+        if (NativeMethods.GetCursorPos(out var cursor))
+        {
+            _dispatcher.TryEnqueue(() =>
+            {
+                if (_stickyPopup is { IsPopupVisible: true } popup)
+                {
+                    popup.HidePopup();
+                }
+                else
+                {
+                    ShowStickyPopupAboveTray(cursor.X, cursor.Y);
+                }
+            });
+        }
+    }
+
+    private bool _calendarTrayTogglePending;
+
+    private void ShowCalendarFromTray()
+    {
+        if (_calendarAnimating)
+        {
+            _calendarTrayTogglePending = !_calendarTrayTogglePending;
+            return;
+        }
+
+        _calendarHiddenWithWindow = false;
+        if (_calendarExpanded && _calendarHostWindow is { IsMinimized: true } calendar)
+        {
+            calendar.BringToFront();
+            return;
+        }
+
+        SetCalendarExpanded(!_calendarExpanded, fromTray: true);
+    }
+
+    private void FinishCalendarAnimation()
+    {
+        _calendarAnimating = false;
+        if (_calendarTrayTogglePending)
+        {
+            _calendarTrayTogglePending = false;
+            ShowCalendarFromTray();
+        }
     }
 
     /// <summary>托盘右键菜单：用 WinUI MenuFlyout，跟窗口同一套暗色圆角菜单样式。</summary>

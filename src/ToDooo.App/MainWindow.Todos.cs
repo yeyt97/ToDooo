@@ -662,15 +662,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SubtaskQuickAdd_PointerEntered(object sender, PointerRoutedEventArgs e) =>
-        SetSubtaskQuickAddHover(sender, hovered: true);
-
-    private void SubtaskQuickAdd_PointerExited(object sender, PointerRoutedEventArgs e) =>
-        SetSubtaskQuickAddHover(sender, hovered: false);
-
-    private static void SetSubtaskQuickAddHover(object sender, bool hovered)
+    private static void SetSubtaskQuickAddHover(Border card, bool hovered)
     {
-        if (sender is not DependencyObject root)
+        if (FindTaggedChild<Button>(card, "SubtaskProgressAction") is not { } root)
         {
             return;
         }
@@ -1053,7 +1047,7 @@ public sealed partial class MainWindow : Window
         return dialog;
     }
 
-    // 卡片悬停：提亮卡片，并让未标记重要的行浮出星标按钮（已标记的本来就在亮着）。
+    // 悬停整张卡片时，同时显示新增子任务和星标操作。
     private void TodoCard_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (sender is not Border card)
@@ -1062,6 +1056,7 @@ public sealed partial class MainWindow : Window
         }
 
         card.Background = (Brush)Application.Current.Resources["ItemCardHoverBrush"];
+        SetSubtaskQuickAddHover(card, hovered: true);
         if (FindTaggedChild<Button>(card, "ItemActions") is { } star)
         {
             star.Opacity = 1;
@@ -1077,6 +1072,7 @@ public sealed partial class MainWindow : Window
         }
 
         card.ClearValue(Border.BackgroundProperty);
+        SetSubtaskQuickAddHover(card, hovered: false);
 
         // 星标只跟悬停显隐，标记后的状态由标题左侧的星形图标常驻表示。
         if (FindTaggedChild<Button>(card, "ItemActions") is { } star)

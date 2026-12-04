@@ -38,11 +38,14 @@ public sealed partial class SettingsWindow : Window
     private const int MinLogicalHeight = 480;
 
     private static readonly int[] LeadOptions = { 0, 5, 15, 30, 60 };
+    private static readonly int[] BackupIntervalOptions = { 1, 6, 24 };
 
     private readonly SettingsService _settings;
     private readonly Action _settingsChanged;
     private readonly Action? _settingsChangedForExit;
     private readonly CalendarSyncService? _calendarSync;
+    private readonly Func<Task<string>>? _runBackup;
+    private bool _backupActionInProgress;
     private bool _calendarReady;
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
@@ -59,12 +62,14 @@ public sealed partial class SettingsWindow : Window
         SettingsService settings,
         Action settingsChanged,
         CalendarSyncService? calendarSync = null,
-        Action? exitRequested = null)
+        Action? exitRequested = null,
+        Func<Task<string>>? runBackup = null)
     {
         _settings = settings;
         _settingsChanged = settingsChanged;
         _calendarSync = calendarSync;
         _settingsChangedForExit = exitRequested;
+        _runBackup = runBackup;
 
         InitializeComponent();
         Root.RequestedTheme = Appearance.ToElementTheme((ThemeMode)settings.Current.ThemeMode);
@@ -75,7 +80,10 @@ public sealed partial class SettingsWindow : Window
 
         ConfigureWindow();
 
-        AboutText.Text = AppInfo.AboutLine;
+        AboutText.Text = $"版本 {AppInfo.DisplayVersion} · {(UpdateInstaller.IsInstalledCopy() ? "安装版" : "便携版")}";
+#if DEBUG
+        AboutText.Text = $"版本 {AppInfo.DisplayVersion} · 测试版";
+#endif
 
         ThemeBox.SelectedIndex = settings.Current.ThemeMode;
         var transparency = Math.Clamp(1.0 - settings.Current.WindowOpacity, 0.0, 0.9);
@@ -92,6 +100,8 @@ public sealed partial class SettingsWindow : Window
         StickyDefaultPinnedToggle.IsOn = settings.Current.StickyDefaultPinned;
         StickyRestoreToggle.IsOn = settings.Current.StickyRestoreOnStartup;
         StickyAutoDockTopToggle.IsOn = settings.Current.StickyAutoDockTop;
+        CalendarTrayToggle.IsOn = settings.Current.CalendarTrayEnabled;
+        StickyTrayToggle.IsOn = settings.Current.StickyTrayEnabled;
         BuildStickyColorSwatches();
         BuildTintSwatches();
         BuildAccentSwatches();
@@ -122,6 +132,7 @@ public sealed partial class SettingsWindow : Window
         LeadBox.SelectedIndex = Math.Max(0, Array.IndexOf(LeadOptions, settings.Current.ReminderLeadMinutes));
         LoadCalendarSettings();
         LoadPlaceSettings();
+        LoadBackupSettings();
 
         // 后台检查发现过新版本时，进设置就能看到，不用再点一次检查。
         if (!string.IsNullOrWhiteSpace(settings.Current.PendingUpdateVersion))
@@ -137,6 +148,7 @@ public sealed partial class SettingsWindow : Window
         _ready = true;
         Closed += (_, _) =>
         {
+            _closing = true;
             WindowCloak.Cancel(_hwnd, reveal: false);
             WindowAcrylic.DetachAndDispose(ref _acrylic, ref _backdropConfig);
 
@@ -266,6 +278,7 @@ public sealed partial class SettingsWindow : Window
         RemindersPage.Visibility = tag == "reminders" ? Visibility.Visible : Visibility.Collapsed;
         CalendarPage.Visibility = tag == "calendar" ? Visibility.Visible : Visibility.Collapsed;
         StickyPage.Visibility = tag == "sticky" ? Visibility.Visible : Visibility.Collapsed;
+        AboutPage.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
 
         SectionTitle.Text = tag switch
         {
@@ -273,6 +286,7 @@ public sealed partial class SettingsWindow : Window
             "reminders" => "提醒事项",
             "calendar" => "日历",
             "sticky" => "便签",
+            "about" => "关于",
             _ => "通用",
         };
 
@@ -292,6 +306,7 @@ public sealed partial class SettingsWindow : Window
         "reminders" => RemindersPage,
         "calendar" => CalendarPage,
         "sticky" => StickyPage,
+        "about" => AboutPage,
         _ => GeneralPage,
     };
 
@@ -491,6 +506,7 @@ public sealed partial class SettingsWindow : Window
             Make("reminders", NavReminders, NavRemindersBar, NavRemindersIcon, NavRemindersText, NavRemindersGrid, NavRemindersBarColumn, NavRemindersIconColumn),
             Make("calendar", NavCalendar, NavCalendarBar, NavCalendarIcon, NavCalendarText, NavCalendarGrid, NavCalendarBarColumn, NavCalendarIconColumn),
             Make("sticky", NavSticky, NavStickyBar, NavStickyIcon, NavStickyText, NavStickyGrid, NavStickyBarColumn, NavStickyIconColumn),
+            Make("about", NavAbout, NavAboutBar, NavAboutIcon, NavAboutText, NavAboutGrid, NavAboutBarColumn, NavAboutIconColumn),
         };
 
         return _navItems;
@@ -500,7 +516,8 @@ public sealed partial class SettingsWindow : Window
         NavAppearance.IsChecked == true ? "appearance" :
         NavGeneral.IsChecked == true ? "general" :
         NavReminders.IsChecked == true ? "reminders" :
-        NavSticky.IsChecked == true ? "sticky" : "calendar";
+        NavSticky.IsChecked == true ? "sticky" :
+        NavAbout.IsChecked == true ? "about" : "calendar";
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _navAnimTimer;
     private int _navAnimStep;
@@ -1355,6 +1372,19 @@ public sealed partial class SettingsWindow : Window
         _settingsChanged();
     }
 
+    private void TrayOptions_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        _settings.Current.CalendarTrayEnabled = CalendarTrayToggle.IsOn;
+        _settings.Current.StickyTrayEnabled = StickyTrayToggle.IsOn;
+        _settings.Save();
+        _settingsChanged();
+    }
+
     private void OpenStickyFolder_Click(object sender, RoutedEventArgs e)
     {
         var dir = System.IO.Path.Combine(AppPaths.Root, "notes");
@@ -1714,6 +1744,217 @@ public sealed partial class SettingsWindow : Window
         catch
         {
             // 打不开资源管理器就算了
+        }
+    }
+
+    private void LoadBackupSettings()
+    {
+        AutomaticBackupToggle.IsOn = _settings.Current.AutomaticBackupEnabled;
+        var index = Array.IndexOf(BackupIntervalOptions, _settings.Current.BackupIntervalHours);
+        BackupIntervalBox.SelectedIndex = index >= 0 ? index : BackupIntervalOptions.Length - 1;
+        UpdateBackupActionAvailability();
+
+        try
+        {
+            ShowBackupDirectory(GetBackupDestination());
+            if (_runBackup is null)
+            {
+                BackupStatusText.Text = "当前无法立即备份。";
+            }
+        }
+        catch (Exception ex)
+        {
+            BackupDirectoryText.Text = _settings.Current.BackupDirectory;
+            BackupStatusText.Text = $"无法解析备份目录：{ex.Message}";
+        }
+    }
+
+    private string GetBackupDestination() => FullDataBackup.GetDestination(AppPaths.Root, _settings.Current.BackupDirectory);
+
+    private void ShowBackupDirectory(string destination)
+    {
+        BackupDirectoryText.Text = string.IsNullOrWhiteSpace(_settings.Current.BackupDirectory)
+            ? $"默认：{destination}"
+            : destination;
+    }
+
+    private void UpdateBackupActionAvailability()
+    {
+        PickBackupDirectoryButton.IsEnabled = !_backupActionInProgress;
+        ResetBackupDirectoryButton.IsEnabled = !_backupActionInProgress &&
+            !string.IsNullOrWhiteSpace(_settings.Current.BackupDirectory);
+        OpenBackupDirectoryButton.IsEnabled = !_backupActionInProgress;
+        RunBackupButton.IsEnabled = !_backupActionInProgress && _runBackup is not null;
+    }
+
+    private void SetBackupActionInProgress(bool inProgress)
+    {
+        _backupActionInProgress = inProgress;
+        if (!_closing)
+        {
+            UpdateBackupActionAvailability();
+        }
+    }
+
+    private void AutomaticBackupToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        _settings.Current.AutomaticBackupEnabled = AutomaticBackupToggle.IsOn;
+        _settings.Save();
+        _settingsChanged();
+    }
+
+    private void BackupIntervalBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || BackupIntervalBox.SelectedIndex < 0)
+        {
+            return;
+        }
+
+        _settings.Current.BackupIntervalHours = BackupIntervalOptions[BackupIntervalBox.SelectedIndex];
+        _settings.Save();
+        _settingsChanged();
+    }
+
+    private async void PickBackupDirectoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_backupActionInProgress)
+        {
+            return;
+        }
+
+        SetBackupActionInProgress(true);
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+            };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
+
+            var folder = await picker.PickSingleFolderAsync();
+            if (!_closing && folder is not null)
+            {
+                if (string.IsNullOrWhiteSpace(folder.Path))
+                {
+                    BackupStatusText.Text = "所选目录没有可用的文件系统路径。";
+                    return;
+                }
+
+                ApplyBackupDirectory(folder.Path);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_closing)
+            {
+                BackupStatusText.Text = $"无法选择备份目录：{ex.Message}";
+            }
+        }
+        finally
+        {
+            SetBackupActionInProgress(false);
+        }
+    }
+
+    private void ResetBackupDirectoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ApplyBackupDirectory(string.Empty);
+        }
+        catch (Exception ex)
+        {
+            BackupStatusText.Text = $"无法恢复默认备份目录：{ex.Message}";
+        }
+    }
+
+    private void ApplyBackupDirectory(string configuredPath)
+    {
+        var destination = FullDataBackup.GetDestination(AppPaths.Root, configuredPath);
+        _settings.Current.BackupDirectory = configuredPath;
+        _settings.Save();
+        ShowBackupDirectory(destination);
+        UpdateBackupActionAvailability();
+        BackupStatusText.Text = "备份目录已更新。";
+        _settingsChanged();
+    }
+
+    private async void OpenBackupDirectoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_backupActionInProgress)
+        {
+            return;
+        }
+
+        SetBackupActionInProgress(true);
+        try
+        {
+            var destination = GetBackupDestination();
+            var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(destination);
+            if (_closing)
+            {
+                return;
+            }
+
+            var opened = await Windows.System.Launcher.LaunchFolderAsync(folder);
+            if (!_closing)
+            {
+                BackupStatusText.Text = opened ? "已打开备份目录。" : "无法打开备份目录。";
+            }
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            if (!_closing)
+            {
+                BackupStatusText.Text = "备份目录不存在，请先备份或选择其他目录。";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_closing)
+            {
+                BackupStatusText.Text = $"无法打开备份目录：{ex.Message}";
+            }
+        }
+        finally
+        {
+            SetBackupActionInProgress(false);
+        }
+    }
+
+    private async void RunBackupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_backupActionInProgress || _runBackup is null)
+        {
+            return;
+        }
+
+        SetBackupActionInProgress(true);
+        BackupStatusText.Text = "正在备份…";
+        try
+        {
+            var archivePath = await _runBackup();
+            if (!_closing)
+            {
+                BackupStatusText.Text = $"备份完成：{archivePath}";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_closing)
+            {
+                BackupStatusText.Text = $"备份失败：{ex.Message}";
+            }
+        }
+        finally
+        {
+            SetBackupActionInProgress(false);
         }
     }
 
@@ -2135,6 +2376,15 @@ public sealed partial class SettingsWindow : Window
         // 刚打开同步、本地又有待裁决的日程：先同步一次拿到云端全貌，再问用户怎么合并。
         if (CalendarSyncToggle.IsOn)
         {
+            // 等展开后的布局完成，再把紧邻开关的连接状态带入视野。
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_closing && CalendarSyncToggle.IsOn && CalendarPage.Visibility == Visibility.Visible)
+                {
+                    CalendarPage.UpdateLayout();
+                    CalendarCard.StartBringIntoView();
+                }
+            });
             await RunFirstMergeIfNeededAsync();
         }
     }

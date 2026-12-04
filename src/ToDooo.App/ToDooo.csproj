@@ -15,10 +15,10 @@
     <EnableMsixTooling>false</EnableMsixTooling>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.10.14</Version>
-    <AssemblyVersion>1.10.14.0</AssemblyVersion>
-    <FileVersion>1.10.14.0</FileVersion>
-    <InformationalVersion>1.10.14</InformationalVersion>
+    <Version>1.10.15</Version>
+    <AssemblyVersion>1.10.15.0</AssemblyVersion>
+    <FileVersion>1.10.15.0</FileVersion>
+    <InformationalVersion>1.10.15</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
@@ -26,6 +26,7 @@
   <ItemGroup>
     <Content Include="Assets\AppIcon.ico" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\AppIcon.png" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\*Tray.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 

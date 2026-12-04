@@ -606,9 +606,19 @@ public sealed partial class StickyNoteWindow : Window
 
     private void EditorBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == Windows.System.VirtualKey.Tab && !_editorComposing &&
+            !IsKeyDown(Windows.System.VirtualKey.Shift) && !IsKeyDown(Windows.System.VirtualKey.Control) &&
+            !IsKeyDown(Windows.System.VirtualKey.Menu))
+        {
+            e.Handled = true;
+            var start = EditorBox.SelectionStart;
+            EditorBox.SelectedText = "\t";
+            EditorBox.Select(start + 1, 0);
+            return;
+        }
+
         if (e.Key != Windows.System.VirtualKey.Enter || _editorComposing || EditorBox.SelectionLength != 0 ||
-            Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
-                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) ||
+            IsKeyDown(Windows.System.VirtualKey.Shift) ||
             StickyNumberedList.Enter(EditorBox.Text, EditorBox.SelectionStart) is not { } edit)
         {
             return;
@@ -619,6 +629,10 @@ public sealed partial class StickyNoteWindow : Window
         EditorBox.SelectedText = edit.Replacement;
         EditorBox.Select(edit.Start + edit.Replacement.Length, 0);
     }
+
+    private static bool IsKeyDown(Windows.System.VirtualKey key) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
     private void EditorBox_TextChanged(object sender, TextChangedEventArgs e)
     {

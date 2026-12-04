@@ -275,6 +275,25 @@
                             Text="便签" />
                     </Grid>
                 </RadioButton>
+                <RadioButton
+                    x:Name="NavAbout"
+                    Checked="Nav_Checked"
+                    GroupName="SettingsNav"
+                    Style="{StaticResource NavItemStyle}"
+                    AutomationProperties.Name="关于"
+                    Tag="about">
+                    <Grid x:Name="NavAboutGrid" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="NavAboutBarColumn" Width="4" />
+                            <ColumnDefinition x:Name="NavAboutIconColumn" Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="NavAboutBar" Width="4" Height="18" VerticalAlignment="Center"
+                            Background="{ThemeResource AccentBrush}" CornerRadius="2" Opacity="0" />
+                        <FontIcon x:Name="NavAboutIcon" Grid.Column="1" FontSize="15" Glyph="&#xE946;" />
+                        <TextBlock x:Name="NavAboutText" Grid.Column="2" VerticalAlignment="Center" FontSize="13.5" Text="关于" />
+                    </Grid>
+                </RadioButton>
             </StackPanel>
 
             <!--  内容区  -->
@@ -610,31 +629,93 @@
                         <!--  数据  -->
                         <Border Style="{StaticResource SettingCard}">
                             <StackPanel Spacing="10">
-                                <TextBlock Style="{StaticResource LabelText}" Text="数据" />
-                                <Button
-                                    x:Name="OpenFolderButton"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Left"
-                                    Click="OpenFolderButton_Click"
-                                    Content="打开数据文件夹" />
-                                <Button
-                                    x:Name="CheckUpdateButton"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Left"
-                                    AutomationProperties.Name="检查更新"
-                                    Click="CheckUpdateButton_Click"
-                                    Content="检查更新…" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Style="{StaticResource LabelText}" Text="数据与备份" />
+                                        <TextBlock Style="{StaticResource HintText}" Text="管理本机数据和备份副本。" />
+                                    </StackPanel>
+                                    <Button x:Name="OpenFolderButton" Grid.Column="1" VerticalAlignment="Center"
+                                        Click="OpenFolderButton_Click" Content="打开数据文件夹" />
+                                </Grid>
+                                <Border Height="1" Background="{ThemeResource DividerBrush}" />
+                                <StackPanel Spacing="3">
+                                    <TextBlock
+                                        Style="{StaticResource HintText}"
+                                        Text="每个目录最多保留当前数据的 30 份备份。备份 ZIP 可能包含同步凭据，请妥善保管，不要公开分享。" />
+                                </StackPanel>
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Style="{StaticResource LabelText}" Text="自动备份" />
+                                        <TextBlock Style="{StaticResource HintText}" Text="ToDooo 运行时按间隔备份，收起到托盘时也有效。" />
+                                    </StackPanel>
+                                    <ToggleSwitch
+                                        x:Name="AutomaticBackupToggle"
+                                        Grid.Column="1"
+                                        MinWidth="0"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="自动备份"
+                                        OffContent="关闭"
+                                        OnContent="开启"
+                                        Toggled="AutomaticBackupToggle_Toggled" />
+                                </Grid>
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource LabelText}" Text="备份间隔" />
+                                    <ComboBox
+                                        x:Name="BackupIntervalBox"
+                                        Grid.Column="1"
+                                        MinWidth="120"
+                                        AutomationProperties.Name="备份间隔"
+                                        SelectionChanged="BackupIntervalBox_SelectionChanged">
+                                        <ComboBoxItem Content="1 小时" />
+                                        <ComboBoxItem Content="6 小时" />
+                                        <ComboBoxItem Content="24 小时" />
+                                    </ComboBox>
+                                </Grid>
+                                <StackPanel Spacing="3">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="备份目录" />
+                                    <TextBlock
+                                        x:Name="BackupDirectoryText"
+                                        IsTextSelectionEnabled="True"
+                                        Style="{StaticResource HintText}" />
+                                </StackPanel>
+                                <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                    <Button
+                                        x:Name="PickBackupDirectoryButton"
+                                        Click="PickBackupDirectoryButton_Click"
+                                        Content="选择目录…" />
+                                    <Button
+                                        x:Name="ResetBackupDirectoryButton"
+                                        Click="ResetBackupDirectoryButton_Click"
+                                        Content="恢复默认目录" />
+                                    <Button
+                                        x:Name="OpenBackupDirectoryButton"
+                                        Click="OpenBackupDirectoryButton_Click"
+                                        Content="打开备份目录" />
+                                    <Button
+                                        x:Name="RunBackupButton"
+                                        Click="RunBackupButton_Click"
+                                        Content="立即备份" />
+                                </controls:WrapPanel>
                                 <TextBlock
-                                    x:Name="UpdateStatusText"
-                                    Style="{StaticResource HintText}"
-                                    TextWrapping="Wrap" />
+                                    x:Name="BackupStatusText"
+                                    AutomationProperties.LiveSetting="Polite"
+                                    IsTextSelectionEnabled="True"
+                                    Style="{StaticResource HintText}" />
                             </StackPanel>
                         </Border>
 
-                        <TextBlock
-                            x:Name="AboutText"
-                            Margin="2,4,2,8"
-                            Style="{StaticResource HintText}" />
                     </StackPanel>
                 </ScrollViewer>
 
@@ -842,6 +923,22 @@
                             </Grid>
                         </Border>
 
+                        <Border Style="{StaticResource SettingCard}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="日历放到系统托盘" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="显示独立日历图标。日历最小化时收进托盘，单击图标即可打开。" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="CalendarTrayToggle" Grid.Column="1" MinWidth="0"
+                                    VerticalAlignment="Center" AutomationProperties.Name="日历放到系统托盘"
+                                    OffContent="" OnContent="" Toggled="TrayOptions_Toggled" />
+                            </Grid>
+                        </Border>
+
                         <!--  月视图滚动时的月份提示样式  -->
                         <Border Style="{StaticResource SettingCard}">
                             <Grid ColumnSpacing="12">
@@ -1043,37 +1140,7 @@
                             </Grid>
                         </Border>
 
-                        <!--  我的日历：离线也能管理（新建 / 改名 / 删除），同步开启后云端日历会并进来  -->
-                        <Border Style="{StaticResource SettingCard}">
-                            <StackPanel Spacing="8">
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="3">
-                                        <TextBlock Style="{StaticResource LabelText}" Text="我的日历" />
-                                        <TextBlock Style="{StaticResource HintText}" Text="勾选要在日历窗口中显示的日历。" />
-                                    </StackPanel>
-                                    <Button
-                                        x:Name="AddLocalCalendarButton"
-                                        Grid.Column="1"
-                                        VerticalAlignment="Center"
-                                        AutomationProperties.Name="新建本地日历"
-                                        Click="AddLocalCalendar_Click">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <FontIcon Glyph="&#xE710;" FontSize="11" />
-                                            <TextBlock Text="新建" FontSize="12" />
-                                        </StackPanel>
-                                    </Button>
-                                </Grid>
-                                <StackPanel
-                                    x:Name="CalendarSourceList"
-                                    Spacing="0" />
-                            </StackPanel>
-                        </Border>
-
-                        <!--  关闭同步时不显示任何配置项  -->
+                        <!--  同步配置紧跟开关；关闭同步时隐藏  -->
                         <StackPanel x:Name="CalendarOnlinePanel" Spacing="0">
                         <!--  连接状态：一眼看出连没连上、用的哪个账号  -->
                         <Border x:Name="CalendarCard" Style="{StaticResource SettingCard}">
@@ -1264,6 +1331,36 @@
                             </StackPanel>
                         </Border>
                         </StackPanel>
+
+                        <!--  我的日历：离线也能管理（新建 / 改名 / 删除），同步开启后云端日历会并进来  -->
+                        <Border Style="{StaticResource SettingCard}">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Style="{StaticResource LabelText}" Text="我的日历" />
+                                        <TextBlock Style="{StaticResource HintText}" Text="勾选要在日历窗口中显示的日历。" />
+                                    </StackPanel>
+                                    <Button
+                                        x:Name="AddLocalCalendarButton"
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="新建本地日历"
+                                        Click="AddLocalCalendar_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE710;" FontSize="11" />
+                                            <TextBlock Text="新建" FontSize="12" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                                <StackPanel
+                                    x:Name="CalendarSourceList"
+                                    Spacing="0" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -1379,6 +1476,22 @@
                             </StackPanel>
                         </Border>
 
+                        <Border Style="{StaticResource SettingCard}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="便签放到系统托盘" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="显示独立便签图标，单击即可打开便签管理。" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="StickyTrayToggle" Grid.Column="1" MinWidth="0"
+                                    VerticalAlignment="Center" AutomationProperties.Name="便签放到系统托盘"
+                                    OffContent="" OnContent="" Toggled="TrayOptions_Toggled" />
+                            </Grid>
+                        </Border>
+
                         <!--  数据目录  -->
                         <Border Style="{StaticResource SettingCard}">
                             <Grid ColumnSpacing="16">
@@ -1396,6 +1509,51 @@
                                     Click="OpenStickyFolder_Click"
                                     Content="打开目录" />
                             </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="AboutPage" Grid.Row="1" Visibility="Collapsed"
+                    VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
+                    <StackPanel Margin="0,0,12,0">
+                        <Border Style="{StaticResource SettingCard}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="ToDooo" FontSize="22" />
+                                    <TextBlock x:Name="AboutText" Style="{StaticResource HintText}" IsTextSelectionEnabled="True" />
+                                </StackPanel>
+                                <TextBlock Style="{StaticResource HintText}"
+                                    Text="ToDooo 是一款 Windows 桌面应用，把待办、日历和便签放在手边。待办和便签保存在本机；日历可离线使用，也可选择与 iCloud 双向同步。" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingCard}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="软件更新" />
+                                    <TextBlock x:Name="UpdateStatusText" Style="{StaticResource HintText}"
+                                        Text="检查 GitHub 上是否有可用的新版本。"
+                                        AutomationProperties.LiveSetting="Polite" />
+                                </StackPanel>
+                                <Button x:Name="CheckUpdateButton" Grid.Column="1" VerticalAlignment="Center"
+                                    AutomationProperties.Name="检查更新" Click="CheckUpdateButton_Click" Content="检查更新" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingCard}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Style="{StaticResource LabelText}" Text="开源项目" />
+                                <TextBlock Style="{StaticResource HintText}" Text="ToDooo 基于 WinUI 3 构建，采用 MIT 许可证。可以在 GitHub 查看源码、浏览更新记录或反馈问题。" />
+                                <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="6">
+                                    <HyperlinkButton Content="项目主页" NavigateUri="https://github.com/yeyt97/ToDooo" />
+                                    <HyperlinkButton Content="更新日志" NavigateUri="https://github.com/yeyt97/ToDooo/releases" />
+                                    <HyperlinkButton Content="反馈问题" NavigateUri="https://github.com/yeyt97/ToDooo/issues" />
+                                    <HyperlinkButton Content="MIT 许可证" NavigateUri="https://github.com/yeyt97/ToDooo/blob/main/LICENSE" />
+                                </controls:WrapPanel>
+                                <TextBlock Style="{StaticResource HintText}" Text="© 2026 yyt" />
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>

@@ -152,7 +152,16 @@ public sealed partial class CalendarHostWindow : Window
         CalendarPane.RefreshTheme();
     }
 
-    public void ShowNextTo(AppWindow owner, Action? onShown = null)
+    public bool IsMinimized => NativeMethods.IsIconic(_hwnd);
+
+    public void BringToFront()
+    {
+        RestoreFromTaskbarIfMinimized();
+        Activate();
+        NativeMethods.SetForegroundWindow(_hwnd);
+    }
+
+    public void ShowNextTo(AppWindow? owner, Action? onShown = null)
     {
         // 重新摆放前先退出最大化 / 最小化，否则下次打开会停在上次的满屏或任务栏状态。
         if (_manualMaximized)
@@ -165,11 +174,10 @@ public sealed partial class CalendarHostWindow : Window
 
         CalendarPane.JumpToToday();
         var scale = DpiScale.ForOwner(owner, _hwnd);
-        var ownerHwnd = Win32Interop.GetWindowFromWindowId(owner.Id);
         NativeMethods.RECT ownerRect;
-        if (!NativeMethods.GetWindowRect(ownerHwnd, out ownerRect))
+        if (owner is null || !NativeMethods.GetWindowRect(Win32Interop.GetWindowFromWindowId(owner.Id), out ownerRect))
         {
-            var fallback = DisplayArea.GetFromWindowId(owner.Id, DisplayAreaFallback.Primary).WorkArea;
+            var fallback = DisplayArea.GetFromWindowId(owner?.Id ?? _appWindow.Id, DisplayAreaFallback.Primary).WorkArea;
             ownerRect = new NativeMethods.RECT
             {
                 Left = fallback.X + fallback.Width - (int)Math.Round(340 * scale),
@@ -187,7 +195,7 @@ public sealed partial class CalendarHostWindow : Window
             ? Math.Max(MinCollapsedLogicalWidth, _settings.Current.CalendarWidth - CalendarPane.CurrentDrawerWidthLogical)
             : Math.Max(MinLogicalWidth, _settings.Current.CalendarWidth);
         var width = (int)Math.Round(logicalWidth * scale);
-        var ownerHeight = ownerRect.Bottom - ownerRect.Top;
+        var ownerHeight = owner is null ? 0 : ownerRect.Bottom - ownerRect.Top;
         var minH = (int)Math.Round(MinLogicalHeight * scale);
         var height = Math.Clamp(
             ownerHeight > 0 ? ownerHeight : (int)Math.Round(Math.Max(MinLogicalHeight, _settings.Current.CalendarHeight) * scale),
@@ -212,6 +220,11 @@ public sealed partial class CalendarHostWindow : Window
         }
         else
         {
+            if (owner is null)
+            {
+                width = Math.Min(width, area.Width);
+                height = Math.Min(height, area.Height);
+            }
             (x, y, placedOnLeft) = WindowSnap.PlaceNextTo(_hwnd, owner, width, height, preferLeft: false, allowOffscreen: true);
         }
         // 只摆放日历自己，绝不移动主窗口。
@@ -464,6 +477,12 @@ public sealed partial class CalendarHostWindow : Window
     /// </summary>
     private void MinimizeCalendar()
     {
+        if (_settings.Current.CalendarTrayEnabled)
+        {
+            _collapseRequested();
+            return;
+        }
+
         if (_appWindow.Presenter is not OverlappedPresenter presenter)
         {
             return;

@@ -68,6 +68,7 @@
                                 <FontIcon Glyph="&#xE73E;" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
                             </Border>
                             <TextBlock
+                                x:Name="MainTitleText"
                                 Text="ToDooo"
                                 FontSize="15"
                                 FontWeight="SemiBold"
@@ -569,8 +570,8 @@
                                             HorizontalAlignment="Right"
                                             Style="{StaticResource SubtaskToggleStyle}"
                                             Click="SubtaskQuickAdd_Click"
-                                            PointerEntered="SubtaskQuickAdd_PointerEntered"
-                                            PointerExited="SubtaskQuickAdd_PointerExited">
+                                            Tag="SubtaskProgressAction"
+                                            Visibility="{x:Bind helpers:Bind.VisibleWhen(HasSubtasks), Mode=OneWay}">
                                             <Grid MinWidth="18">
                                                 <TextBlock
                                                     Tag="SubtaskProgressText"
@@ -592,6 +593,30 @@
                                             </Grid>
                                         </Button>
 
+                                        <Button
+                                            Grid.Column="4"
+                                            AutomationProperties.Name="添加子任务"
+                                            ToolTipService.ToolTip="添加子任务"
+                                            Margin="2,0,0,0"
+                                            Width="28"
+                                            Height="24"
+                                            MinWidth="0"
+                                            MinHeight="0"
+                                            VerticalAlignment="Center"
+                                            HorizontalAlignment="Right"
+                                            Style="{StaticResource SubtaskToggleStyle}"
+                                            Click="SubtaskQuickAdd_Click"
+                                            Visibility="{x:Bind helpers:Bind.VisibleUnless(HasSubtasks), Mode=OneWay}">
+                                            <Grid Width="28">
+                                                <FontIcon
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="10"
+                                                    Foreground="{ThemeResource TextMutedBrush}"
+                                                    Glyph="&#xE710;" />
+                                            </Grid>
+                                        </Button>
+
                                         <StackPanel
                                             Grid.Row="1"
                                             Grid.Column="2"
@@ -599,43 +624,6 @@
                                             Tag="SubtaskArea"
                                             Margin="0,2,0,0"
                                             Visibility="{x:Bind helpers:Bind.VisibleWhen(CanExpandSubtasks, SubtasksExpanded), Mode=OneWay}">
-                                            <Button
-                                                AutomationProperties.Name="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}"
-                                                Tag="CompletedSubtaskFoldBar"
-                                                Margin="0,1,0,3"
-                                                Padding="8,3"
-                                                HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Stretch"
-                                                CornerRadius="6"
-                                                BorderThickness="1"
-                                                BorderBrush="{ThemeResource DividerBrush}"
-                                                Background="{ThemeResource HoverBrush}"
-                                                Style="{StaticResource SubtaskToggleStyle}"
-                                                Click="CompletedSubtaskFoldBar_Click"
-                                                Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowCompletedSubtaskFoldBar), Mode=OneWay}">
-                                                <Grid ColumnSpacing="6">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <FontIcon
-                                                        Grid.Column="0"
-                                                        Glyph="&#xE73E;"
-                                                        FontSize="10"
-                                                        Foreground="{ThemeResource TextMutedBrush}" />
-                                                    <TextBlock
-                                                        Grid.Column="1"
-                                                        FontSize="11"
-                                                        Foreground="{ThemeResource TextMutedBrush}"
-                                                        Text="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}" />
-                                                    <FontIcon
-                                                        Grid.Column="2"
-                                                        Glyph="{x:Bind CompletedSubtaskFoldGlyph, Mode=OneWay}"
-                                                        FontSize="9"
-                                                        Foreground="{ThemeResource TextMutedBrush}" />
-                                                </Grid>
-                                            </Button>
                                             <ItemsControl
                                                 ItemsSource="{x:Bind VisibleSubtasks, Mode=OneWay}">
                                                 <ItemsControl.ItemTemplate>
@@ -715,6 +703,20 @@
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
+                                            <Button
+                                                AutomationProperties.Name="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}"
+                                                Tag="CompletedSubtaskFoldBar"
+                                                Margin="1,1,0,0"
+                                                Padding="0,2,5,2"
+                                                HorizontalAlignment="Left"
+                                                Style="{StaticResource CompletedSubtaskLinkStyle}"
+                                                Click="CompletedSubtaskFoldBar_Click"
+                                                Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowCompletedSubtaskFoldBar), Mode=OneWay}">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <TextBlock FontSize="11" Text="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}" />
+                                                    <FontIcon FontSize="9" Glyph="{x:Bind CompletedSubtaskFoldGlyph, Mode=OneWay}" />
+                                                </StackPanel>
+                                            </Button>
 
                                             <Grid
                                                 MinHeight="22"

@@ -1,19 +1,27 @@
 using System.Runtime.InteropServices;
-using ToDooo.Services;
+using System.IO;
 
 namespace ToDooo.Interop;
 
 public sealed class TrayIcon : IDisposable
 {
-    private const uint IconId = 1;
-
     private readonly IntPtr _hwnd;
+    private readonly uint _iconId;
+    private readonly uint _callbackMessage;
+    private readonly string _tooltip;
+    private readonly string? _iconFile;
     private NativeMethods.NOTIFYICONDATAW _data;
     private bool _added;
+    private bool _usesVersion4;
 
-    public TrayIcon(IntPtr hwnd)
+    public TrayIcon(IntPtr hwnd, uint iconId = 1, uint callbackMessage = NativeMethods.WM_TRAY,
+        string tooltip = "ToDooo · 待办", string? iconFile = null)
     {
         _hwnd = hwnd;
+        _iconId = iconId;
+        _callbackMessage = callbackMessage;
+        _tooltip = tooltip;
+        _iconFile = iconFile;
     }
 
     public event Action? ShowRequested;
@@ -27,24 +35,43 @@ public sealed class TrayIcon : IDisposable
             return;
         }
 
-        var icon = NativeMethods.ExtractIconW(IntPtr.Zero, Environment.ProcessPath ?? string.Empty, 0);
+        const uint imageIcon = 1, loadFromFile = 0x10;
+        var icon = _iconFile is null ? IntPtr.Zero : NativeMethods.LoadImageW(
+            IntPtr.Zero, Path.Combine(AppContext.BaseDirectory, "Assets", _iconFile), imageIcon, 0, 0, loadFromFile);
+        if (icon == IntPtr.Zero)
+        {
+            icon = NativeMethods.ExtractIconW(IntPtr.Zero, Environment.ProcessPath ?? string.Empty, 0);
+        }
         _data = new NativeMethods.NOTIFYICONDATAW
         {
             cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONDATAW>(),
             hWnd = _hwnd,
-            uID = IconId,
-            uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP,
-            uCallbackMessage = NativeMethods.WM_TRAY,
+            uID = _iconId,
+            uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP,
+            uCallbackMessage = _callbackMessage,
             hIcon = icon,
-            szTip = "ToDooo · 待办",
+            szTip = _tooltip,
             szInfo = string.Empty,
             szInfoTitle = string.Empty,
         };
 
-        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_ADD, ref _data);
-        _data.uTimeoutOrVersion = NativeMethods.NOTIFYICON_VERSION_4;
-        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_SETVERSION, ref _data);
-        _added = true;
+        try
+        {
+            _added = NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_ADD, ref _data);
+            if (_added)
+            {
+                _data.uTimeoutOrVersion = NativeMethods.NOTIFYICON_VERSION_4;
+                _usesVersion4 = NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_SETVERSION, ref _data);
+            }
+        }
+        finally
+        {
+            // Explorer copies the icon during NIM_ADD; we own the loaded handle.
+            if (icon != IntPtr.Zero && icon != new IntPtr(1))
+            {
+                NativeMethods.DestroyIcon(icon);
+            }
+        }
     }
 
     public void ReAdd()
@@ -58,10 +85,9 @@ public sealed class TrayIcon : IDisposable
         var message = (int)(lParam.ToInt64() & 0xFFFF);
         switch (message)
         {
-            case NativeMethods.NIN_SELECT:
-            case NativeMethods.NIN_KEYSELECT:
+            // A mouse click may also generate NIN_SELECT; only act on button release.
+            case NativeMethods.NIN_KEYSELECT when _usesVersion4:
             case NativeMethods.WM_LBUTTONUP:
-            case NativeMethods.WM_LBUTTONDBLCLK:
                 ShowRequested?.Invoke();
                 break;
             case NativeMethods.WM_CONTEXTMENU:
@@ -69,6 +95,23 @@ public sealed class TrayIcon : IDisposable
                 MenuRequested?.Invoke();
                 break;
         }
+    }
+
+    public bool ContainsPoint(int x, int y)
+    {
+        if (!_added)
+        {
+            return false;
+        }
+
+        var identifier = new NativeMethods.NOTIFYICONIDENTIFIER
+        {
+            cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
+            hWnd = _hwnd,
+            uID = _iconId,
+        };
+        return NativeMethods.Shell_NotifyIconGetRect(ref identifier, out var rect) == 0 &&
+            x >= rect.Left && x < rect.Right && y >= rect.Top && y < rect.Bottom;
     }
 
     public void ShowBalloon(string title, string text)
@@ -84,7 +127,6 @@ public sealed class TrayIcon : IDisposable
         _data.dwInfoFlags = NativeMethods.NIIF_INFO;
         _data.uTimeoutOrVersion = 5000;
         NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref _data);
-        _data.uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP;
     }
 
     public void Dispose()

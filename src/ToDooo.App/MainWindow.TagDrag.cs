@@ -356,6 +356,17 @@ public sealed partial class MainWindow
         }
     }
 
+    private void TagDrag_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Escape || !_isTagDragging)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        CancelTagDrag();
+    }
+
     private void CancelTagDrag()
     {
         _tagPointerDown = false;

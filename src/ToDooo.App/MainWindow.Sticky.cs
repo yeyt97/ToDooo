@@ -48,7 +48,8 @@ public sealed partial class MainWindow
             _stickyStore,
             _settings,
             isNoteOpen: id => _openStickyWindows.ContainsKey(id),
-            isToggleClick: IsCursorOverStickyButton,
+            isToggleClick: () => IsCursorOverStickyButton() ||
+                (NativeMethods.GetCursorPos(out var point) && _stickyTray?.ContainsPoint(point.X, point.Y) == true),
             onCreateNew: colorKey => CreateAndOpenStickyNote(nearNote: null, activateWindow: false, overrideColor: colorKey),
             onSetNoteVisible: (note, visible) =>
             {

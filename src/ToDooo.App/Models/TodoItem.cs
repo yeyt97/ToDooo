@@ -120,16 +120,14 @@ public partial class TodoItem : ObservableObject
         IsCompletedSubtasksFolded && !CompletedSubtasksPeeking
             ? Subtasks.Where(item => !item.IsDone)
             : IsCompletedSubtasksFolded && CompletedSubtasksPeeking
-                ? Subtasks.Where(item => item.IsDone).Concat(Subtasks.Where(item => !item.IsDone))
+                ? Subtasks.Where(item => !item.IsDone).Concat(Subtasks.Where(item => item.IsDone))
                 : Subtasks;
 
     public bool ShowCompletedSubtaskFoldBar =>
         IsCompletedSubtasksFolded && SubtaskDoneCount > 0;
 
     public string CompletedSubtaskFoldText =>
-        CompletedSubtasksPeeking
-            ? $"已完成 ({SubtaskDoneCount})"
-            : $"已折叠{SubtaskDoneCount}项";
+        $"已完成 {SubtaskDoneCount} 项";
 
     public string CompletedSubtaskFoldGlyph =>
         CompletedSubtasksPeeking ? "\uE70E" : "\uE70D";

@@ -21,6 +21,12 @@ public static class AppPaths
     /// <summary>单实例互斥名；换数据目录时会跟着换，两份实例可以同时跑。</summary>
     public static string InstanceKey { get; } = $"ToDooo-{Hash(Root)}";
 
+    /// <summary>
+    /// 命令行入口（td.exe）连的命名管道。跟着数据目录走：TODOOO_DATA_DIR 不同就是另一条管道，
+    /// 调试实例和正式实例不会互相串台。
+    /// </summary>
+    public static string PipeName => InstanceKey + "-cli";
+
     public static void Ensure() => Directory.CreateDirectory(Root);
 
     private static string ResolveRoot()

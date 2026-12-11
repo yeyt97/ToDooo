@@ -219,7 +219,27 @@ public sealed partial class MainViewModel : ObservableObject
         _repository.Update(item);
     }
 
-    public void AddItem(TodoItem item)
+    public void AddItem(TodoItem item) => AddItem(item, revealInList: true);
+
+    /// <summary>
+    /// 按幂等键找回已经存在的那条。命令行/agent 重试时先查这里，查到就直接回原来那条，
+    /// 不再插一遍。内存里就是全量列表（启动时整表加载），不必再查库。
+    /// </summary>
+    public TodoItem? FindByDedupeKey(string key)
+    {
+        if (string.IsNullOrEmpty(key))
+        {
+            return null;
+        }
+
+        return _all.FirstOrDefault(item => string.Equals(item.DedupeKey, key, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// 新建待办。<paramref name="revealInList"/> 为 false 时不把视图切回「全部」——
+    /// 命令行/集成调用不该打断用户正在看的筛选，新条目只在它符合当前条件时才出现在列表里。
+    /// </summary>
+    public void AddItem(TodoItem item, bool revealInList)
     {
         item.Title = item.Title.Trim();
         if (item.Title.Length == 0)
@@ -232,20 +252,23 @@ public sealed partial class MainViewModel : ObservableObject
         _repository.Add(item);
         _all.Add(item);
 
-        // 新建会把视图切回「全部」，只有原本就不在「全部」视图时才需要重建。
-        var viewChanged = Filter != TodoFilter.All || SelectedTag != -1 || SelectedSmartView != -1;
-        Filter = TodoFilter.All;
-        SelectedTag = -1;
-        if (SelectedSmartView != -1)
+        if (revealInList)
         {
-            SelectedSmartView = -1;
-        }
+            // 新建会把视图切回「全部」，只有原本就不在「全部」视图时才需要重建。
+            var viewChanged = Filter != TodoFilter.All || SelectedTag != -1 || SelectedSmartView != -1;
+            Filter = TodoFilter.All;
+            SelectedTag = -1;
+            if (SelectedSmartView != -1)
+            {
+                SelectedSmartView = -1;
+            }
 
-        if (viewChanged)
-        {
-            ApplyFilter();
-            NotifyDataChanged();
-            return;
+            if (viewChanged)
+            {
+                ApplyFilter();
+                NotifyDataChanged();
+                return;
+            }
         }
 
         // 已经显示全部：把新条目按排序位置插进去就好。

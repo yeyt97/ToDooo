@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <!--
+      可执行名必须是 td，不能叫 todooo：NTFS 文件名大小写不敏感，
+      todooo.exe 和同一目录下的 ToDooo.exe 是同一个名字，会互相覆盖。
+    -->
+    <AssemblyName>td</AssemblyName>
+    <RootNamespace>ToDooo.Cli</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      只链接这两个文件，不引用 WinUI 工程：
+      数据目录解析（决定连哪条管道）和管道协议两边必须是同一份源码，否则一定会漂移。
+    -->
+    <Compile Include="..\ToDooo.App\Services\AppPaths.cs" Link="Linked\AppPaths.cs" />
+    <Compile Include="..\ToDooo.App\Services\Cli\CliProtocol.cs" Link="Linked\CliProtocol.cs" />
+  </ItemGroup>
+
+</Project>

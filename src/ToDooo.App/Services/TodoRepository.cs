@@ -50,7 +50,8 @@ public sealed class TodoRepository
                 completed_at  TEXT    NULL,
                 due_notified  INTEGER NOT NULL DEFAULT 0,
                 snooze_until  TEXT    NULL,
-                note          TEXT    NOT NULL DEFAULT ''
+                note          TEXT    NOT NULL DEFAULT '',
+                dedupe_key    TEXT    NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_todos_order ON todos(sort_order);
@@ -126,6 +127,33 @@ public sealed class TodoRepository
             // 列已存在
         }
 
+        // 幂等键：命令行/agent 重试同一条命令时靠它去重。老库补列，再补唯一索引。
+        try
+        {
+            using var alter = connection.CreateCommand();
+            alter.CommandText = "ALTER TABLE todos ADD COLUMN dedupe_key TEXT NULL";
+            alter.ExecuteNonQuery();
+        }
+        catch
+        {
+            // 列已存在
+        }
+
+        try
+        {
+            using var index = connection.CreateCommand();
+            index.CommandText = """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_todos_dedupe
+                ON todos(dedupe_key)
+                WHERE dedupe_key IS NOT NULL AND dedupe_key <> ''
+                """;
+            index.ExecuteNonQuery();
+        }
+        catch
+        {
+            // 历史数据里万一有重复键，索引建不上也不能让启动失败：去重逻辑仍然靠内存里的键查找。
+        }
+
         EnsureDailyBackup();
     }
 
@@ -193,7 +221,8 @@ public sealed class TodoRepository
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, title, is_done, is_important, due_at, recurrence, tag_index,
-                   sort_order, created_at, completed_at, due_notified, snooze_until, note
+                   sort_order, created_at, completed_at, due_notified, snooze_until, note,
+                   dedupe_key
             FROM todos
             ORDER BY sort_order ASC, id ASC
             """;
@@ -258,9 +287,10 @@ public sealed class TodoRepository
         using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO todos (title, is_done, is_important, due_at, recurrence, tag_index,
-                               sort_order, created_at, completed_at, due_notified, snooze_until, note)
+                               sort_order, created_at, completed_at, due_notified, snooze_until, note,
+                               dedupe_key)
             VALUES ($title, $done, $important, $due, $recurrence, $tag,
-                    $order, $created, $completed, $notified, $snooze, $note);
+                    $order, $created, $completed, $notified, $snooze, $note, $dedupe);
             SELECT last_insert_rowid();
             """;
         Bind(command, item);
@@ -379,7 +409,8 @@ public sealed class TodoRepository
                 completed_at = $completed,
                 due_notified = $notified,
                 snooze_until = $snooze,
-                note = $note
+                note = $note,
+                dedupe_key = $dedupe
             WHERE id = $id
             """;
         Bind(command, item);
@@ -490,6 +521,9 @@ public sealed class TodoRepository
         command.Parameters.AddWithValue("$notified", item.DueNotified ? 1 : 0);
         command.Parameters.AddWithValue("$snooze", (object?)ToDb(item.SnoozeUntil) ?? DBNull.Value);
         command.Parameters.AddWithValue("$note", item.Note ?? string.Empty);
+        command.Parameters.AddWithValue("$dedupe", string.IsNullOrEmpty(item.DedupeKey)
+            ? (object)DBNull.Value
+            : item.DedupeKey);
     }
 
     private static TodoItem Read(SqliteDataReader reader) => new()
@@ -507,6 +541,7 @@ public sealed class TodoRepository
         DueNotified = reader.GetInt64(10) != 0,
         SnoozeUntil = FromDb(reader.IsDBNull(11) ? null : reader.GetString(11)),
         Note = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
+        DedupeKey = reader.IsDBNull(13) ? string.Empty : reader.GetString(13),
     };
 
     private static string? ToDb(DateTime? value) => value?.ToString(DateFormat);

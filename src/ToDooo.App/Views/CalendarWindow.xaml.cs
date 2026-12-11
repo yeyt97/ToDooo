@@ -160,6 +160,7 @@ public sealed partial class CalendarWindow : UserControl
         {
             _calendarSync.EventsChanged -= OnCalendarEventsChanged;
             _calendarSync.SyncingChanged -= OnCalendarSyncingChanged;
+            _calendarSync.StatusChanged -= OnCalendarSyncStatusChanged;
             _calendarSync.Repository.SourceVisibilityChanged -= OnSourceVisibilityChanged;
         }
 
@@ -196,6 +197,7 @@ public sealed partial class CalendarWindow : UserControl
         {
             _calendarSync.EventsChanged += OnCalendarEventsChanged;
             _calendarSync.SyncingChanged += OnCalendarSyncingChanged;
+            _calendarSync.StatusChanged += OnCalendarSyncStatusChanged;
             _calendarSync.Repository.SourceVisibilityChanged += OnSourceVisibilityChanged;
             SetSyncSpinner(_calendarSync.IsSyncing);
             UpdateSyncPendingIndicator();
@@ -212,6 +214,10 @@ public sealed partial class CalendarWindow : UserControl
 
     private void OnCalendarSyncingChanged(object? sender, bool syncing) =>
         DispatcherQueue.TryEnqueue(() => SetSyncSpinner(syncing));
+
+    /// <summary>后台同步失败或恢复时刷新同步按钮的提示，不必等用户再点一次。</summary>
+    private void OnCalendarSyncStatusChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(() => UpdateSyncPendingIndicator());
 
     /// <summary>同步时让同步图标匀速旋转，充当「菊花」进度。</summary>
     private void SetSyncSpinner(bool spinning)
@@ -260,9 +266,20 @@ public sealed partial class CalendarWindow : UserControl
             : null;
 
         SyncPendingDot.Visibility = pending > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var tip = pending > 0
-            ? $"{_syncPendingReason}\n待同步 {pending} 项"
-            : "同步日历";
+
+        var lines = new List<string>();
+        if (pending > 0)
+        {
+            lines.Add($"{_syncPendingReason}\n待同步 {pending} 项");
+        }
+
+        // 后台同步失败时不弹框，把原因放在这里：鼠标移到同步按钮上就能看到。
+        if (_calendarSync.LastFailure is { } failure)
+        {
+            lines.Add($"最近一次同步失败：{failure.Message}");
+        }
+
+        var tip = lines.Count == 0 ? "同步日历" : string.Join("\n", lines);
         ToolTipService.SetToolTip(SyncButton, tip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(SyncButton, tip);
     }
@@ -568,13 +585,23 @@ public sealed partial class CalendarWindow : UserControl
         _shimmerBrush = null;
     }
 
-    /// <summary>同步远端并刷新。窗口默认覆盖锚点前后 12 个月。</summary>
-    private async Task SyncAndRefreshAsync(bool showSkeleton = false)
+    /// <summary>
+    /// 同步远端并刷新。窗口默认覆盖锚点前后 12 个月。
+    /// <paramref name="userInitiated"/> 为 true 表示用户主动点了同步：这种情况失败必须弹框说清楚，
+    /// 后台自动同步则安静失败，交给托盘感叹号和悬浮提示。
+    /// </summary>
+    private async Task SyncAndRefreshAsync(bool showSkeleton = false, bool userInitiated = false)
     {
         if (_calendarSync is null || !_calendarSync.IsConfigured)
         {
             LoadCachedEvents();
             QueueRefreshIfVisible();
+            if (userInitiated)
+            {
+                await ShowMessageAsync("日历同步尚未连接",
+                    "现在没有可以同步的账号。到「设置 › 日历」填上 Apple ID 和应用专用密码后，再点同步。");
+            }
+
             return;
         }
 
@@ -590,6 +617,7 @@ public sealed partial class CalendarWindow : UserControl
             ShowMonthLoadingSkeleton(targetMonth);
         }
 
+        string? failureMessage = null;
         try
         {
             var result = await _calendarSync.SyncAsync(from, to, null, token);
@@ -602,6 +630,11 @@ public sealed partial class CalendarWindow : UserControl
                 _events = loaded;
                 ClearMonthLoadingSkeleton();
                 QueueRefreshIfVisible();
+            }
+            else if (userInitiated && !token.IsCancellationRequested)
+            {
+                // 被下一轮同步顶掉（切月、窗口关闭）不算失败，别拿「同步已取消」去弹框。
+                failureMessage = result.Message;
             }
 
             // 同步跑完，队列可能已清空：同步更新小点与提示。
@@ -619,9 +652,59 @@ public sealed partial class CalendarWindow : UserControl
                 SetSyncSpinner(_calendarSync.IsSyncing);
             }
         }
+
+        // 先收掉转圈再弹框：否则弹框后面那颗菊花还在转，看起来像还在同步。
+        if (failureMessage is not null)
+        {
+            await ShowSyncFailureAsync(failureMessage);
+        }
     }
 
-    public Task RefreshCalendarAsync() => SyncAndRefreshAsync();
+    /// <summary>
+    /// 手动同步失败时的说明。密码类错误给一个直接去改的按钮——只说「密码不对」而不给入口，
+    /// 用户还得自己去设置里翻。连续点击时只留一个弹框，避免叠一串。
+    /// </summary>
+    private async Task ShowSyncFailureAsync(string message)
+    {
+        if (_syncFailureDialogOpen)
+        {
+            return;
+        }
+
+        _syncFailureDialogOpen = true;
+        try
+        {
+            if (_calendarSync?.LastFailure?.NeedsUserAction == true && _openSettingsRequested is not null)
+            {
+                var dialog = CreateEntryDialog("同步失败",
+                    $"{message}\n\n日程仍保存在本机，重新填一个应用专用密码后会自动补上。",
+                    "重新输入密码",
+                    closeText: "关闭");
+                if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                {
+                    _openSettingsRequested();
+                }
+
+                return;
+            }
+
+            await ShowMessageAsync("同步失败", message);
+        }
+        finally
+        {
+            _syncFailureDialogOpen = false;
+        }
+    }
+
+    private bool _syncFailureDialogOpen;
+
+    private Action? _openSettingsRequested;
+
+    /// <summary>由宿主窗口注入：同步失败弹框里的「重新输入密码」要打开设置页。</summary>
+    public void SetOpenSettingsRequested(Action? openSettingsRequested) =>
+        _openSettingsRequested = openSettingsRequested;
+
+    public Task RefreshCalendarAsync() => SyncAndRefreshAsync(userInitiated: true);
 
     /// <summary>供外部（标题栏按钮等）打开某条日程的详情。</summary>
     public Task ShowEventDetailAsync(CalendarEvent evt) => ShowEventPreviewAsync(evt);
@@ -3262,7 +3345,8 @@ public sealed partial class CalendarWindow : UserControl
         }
     }
 
-    private ContentDialog CreateEntryDialog(string title, string message, string primaryText)
+    private ContentDialog CreateEntryDialog(string title, string message, string primaryText,
+        string closeText = "取消")
     {
         var dialog = new ContentDialog
         {
@@ -3270,7 +3354,7 @@ public sealed partial class CalendarWindow : UserControl
             Title = title,
             Content = message,
             PrimaryButtonText = primaryText,
-            CloseButtonText = "取消",
+            CloseButtonText = closeText,
             DefaultButton = ContentDialogButton.Primary,
         };
 

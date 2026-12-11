@@ -37,6 +37,8 @@
     <Compile Include="..\..\src\ToDooo.App\Services\CalendarMergeService.cs" Link="Linked\Services\CalendarMergeService.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\CalendarSyncService.cs" Link="Linked\Services\CalendarSyncService.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\CalDavClient.cs" Link="Linked\Services\CalDavClient.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\Cli\CliProtocol.cs" Link="Linked\Services\Cli\CliProtocol.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\Cli\CliCommands.cs" Link="Linked\Services\Cli\CliCommands.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\SecretProtector.cs" Link="Linked\Services\SecretProtector.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\AccountMask.cs" Link="Linked\Services\AccountMask.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\UpdateInstaller.cs" Link="Linked\Services\UpdateInstaller.cs" />

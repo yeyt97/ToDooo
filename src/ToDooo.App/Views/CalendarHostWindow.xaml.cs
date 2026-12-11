@@ -50,7 +50,8 @@ public sealed partial class CalendarHostWindow : Window
         Action<TodoItem, DateTime> rescheduleRequested,
         Action<DateTime> createRequested,
         Action collapseRequested,
-        CountdownStore? countdownStore = null)
+        CountdownStore? countdownStore = null,
+        Action? openSettingsRequested = null)
     {
         _settings = settings;
         _collapseRequested = collapseRequested;
@@ -88,6 +89,7 @@ public sealed partial class CalendarHostWindow : Window
         CalendarPane.SetCloseRequested(collapseRequested);
         CalendarPane.SetMaximizeRequested(ToggleMaximize);
         CalendarPane.SetMinimizeRequested(MinimizeCalendar);
+        CalendarPane.SetOpenSettingsRequested(openSettingsRequested);
 
         // 恢复上次退出时的详情侧栏开合状态：重建窗口后左缘、上缘不动，先摆好侧栏再按最终宽度定窗。
         _drawerStateRestored = true;

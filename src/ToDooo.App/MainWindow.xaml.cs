@@ -123,6 +123,10 @@ public sealed partial class MainWindow : Window
 
         HookNetworkRecovery();
 
+        // 同步失败/恢复时同步更新托盘图标（感叹号 + 悬浮提示）。后台同步是静默跑的，
+        // 托盘是它唯一能在用户不打开任何窗口时留下痕迹的地方。
+        _calendarSync.StatusChanged += (_, _) => _dispatcher.TryEnqueue(UpdateTraySyncAttention);
+
         _reminder = new ReminderService(repository, notifier, Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread())
         {
             Source = () => ViewModel.AllItems,
@@ -142,7 +146,9 @@ public sealed partial class MainWindow : Window
         _dispatcher.TryEnqueue(() =>
         {
             RestoreVisibleStickyNotes();
-            if (_settings.Current.CalendarOpen || _settings.Current.CalendarOpenOnStartup)
+            // 被命令行静默拉起来时不恢复日历窗口：用户没点过，不该突然多一个窗。
+            if (!_backgroundStart &&
+                (_settings.Current.CalendarOpen || _settings.Current.CalendarOpenOnStartup))
             {
                 SetCalendarExpanded(true);
             }
@@ -151,7 +157,16 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
-    public void Startup()
+    private Services.Cli.CliServer? _cliServer;
+
+    /// <summary>是不是被 td.exe 用 /bg 拉起来的：这种启动只许待在托盘里，不许把主窗怼到用户脸上。</summary>
+    private bool _backgroundStart;
+
+    /// <param name="background">
+    /// true 表示静默启动（命令行入口为了写一条待办把 app 拉起来的情况）：
+    /// 主窗口直接隐藏，其余行为与正常启动一致。
+    /// </param>
+    public void Startup(bool background = false)
     {
         if (_started)
         {
@@ -159,12 +174,21 @@ public sealed partial class MainWindow : Window
         }
 
         _started = true;
+        _backgroundStart = background;
         InstallSubclass();
         PositionWindow();
         ApplyCornerMask();
-        WindowCloak.ShowCloaked(_hwnd, Root, _dispatcher, Activate);
+        if (background)
+        {
+            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
+        }
+        else
+        {
+            WindowCloak.ShowCloaked(_hwnd, Root, _dispatcher, Activate);
+        }
 
         CreateTray();
+        StartCliServer();
         ApplyGlobalHotkey();
         // 隔离数据实例不应改写正式版的开机启动路径。
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TODOOO_DATA_DIR")))
@@ -176,6 +200,32 @@ public sealed partial class MainWindow : Window
         ScheduleUpdateCheck();
         ScheduleCalendarRefresh();
         ConfigureBackupTimer();
+
+        Closed += (_, _) => _cliServer?.Dispose();
+    }
+
+    /// <summary>
+    /// 起命令行入口的管道服务端。agent 通过它写待办/日程，走的和界面同一套视图模型，
+    /// 所以改完界面立刻可见、提醒也会照常响。
+    /// </summary>
+    private void StartCliServer()
+    {
+        try
+        {
+            _cliServer = new Services.Cli.CliServer(
+                _dispatcher,
+                new Services.Cli.CliCommands(
+                    ViewModel,
+                    index => _settings.GetTagName(index),
+                    _calendarSync,
+                    AppInfo.DisplayVersion));
+            _cliServer.Start();
+        }
+        catch (Exception exception)
+        {
+            // 少一个命令行入口不影响 app 使用，别让它把启动带崩。
+            App.LogException(exception);
+        }
     }
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _calendarRefreshTimer;
@@ -680,7 +730,8 @@ public sealed partial class MainWindow : Window
                     (item, date) => RescheduleFromCalendar(item, date),
                     date => _ = AddTaskAtAsync(date, _calendarHostWindow?.WindowInfo),
                     () => SetCalendarExpanded(false),
-                    _countdownStore);
+                    _countdownStore,
+                    OpenCalendarSettingsForRelogin);
             }
 
             _calendarAnimating = true;
@@ -834,10 +885,14 @@ public sealed partial class MainWindow : Window
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
+        EnsureSettingsWindow().Activate();
+    }
+
+    private Views.SettingsWindow EnsureSettingsWindow()
+    {
         if (_settingsWindow is not null)
         {
-            _settingsWindow.Activate();
-            return;
+            return _settingsWindow;
         }
 
         _settingsWindow = new Views.SettingsWindow(
@@ -849,6 +904,18 @@ public sealed partial class MainWindow : Window
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.ShowOver(_appWindow);
         TopmostDialogIfDocked(_settingsWindow);
+        return _settingsWindow;
+    }
+
+    /// <summary>
+    /// 日历窗口弹出「同步失败」后点「重新输入密码」走这里：打开设置并直接落到账号表单上，
+    /// 省得用户自己找「设置 › 日历 › 注销」。
+    /// </summary>
+    private void OpenCalendarSettingsForRelogin()
+    {
+        var window = EnsureSettingsWindow();
+        window.Activate();
+        window.BeginRelogin();
     }
 
     private const int GlobalHotkeyId = 0x544F;
@@ -918,6 +985,8 @@ public sealed partial class MainWindow : Window
     private void OnSettingsChanged()
     {
         RefreshSecondaryTrays();
+        // 关了同步开关之后托盘不该还挂着感叹号。
+        UpdateTraySyncAttention();
         ConfigureBackupTimer();
         ApplyAppearance();
         ApplyGlobalHotkey();

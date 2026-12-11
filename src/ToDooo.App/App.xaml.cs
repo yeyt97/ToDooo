@@ -94,7 +94,7 @@ public partial class App : Application
 
         _window = new MainWindow(Repository, Settings, Notifier, CalendarSync);
         Notifier.Fallback = _window.ShowBalloon;
-        _window.Startup();
+        _window.Startup(IsBackgroundLaunch(Environment.GetCommandLineArgs()));
 
         if (DatabaseRecovery.Report is { } recoveryReport)
         {
@@ -363,6 +363,14 @@ public partial class App : Application
             Log(exception);
         }
     }
+
+    /// <summary>
+    /// 命令行入口（td.exe）把 app 拉起来时会带 /bg：只待在托盘里待命，不把主窗弹到用户脸上。
+    /// </summary>
+    private static bool IsBackgroundLaunch(string[] commandLine) =>
+        commandLine.Any(value =>
+            string.Equals(value, "/bg", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "--background", StringComparison.OrdinalIgnoreCase));
 
     private bool EnsureSingleInstance()
     {

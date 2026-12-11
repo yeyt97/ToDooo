@@ -20,6 +20,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $csproj = Join-Path $root 'src/ToDooo.App/ToDooo.csproj'
 $manifest = Join-Path $root 'src/ToDooo.App/app.manifest'
 $tests = Join-Path $root 'tests/ToDooo.Tests/ToDooo.Tests.csproj'
+$cliProj = Join-Path $root 'src/ToDooo.Cli/ToDooo.Cli.csproj'
 $publishDir = Join-Path $root 'src/ToDooo.App/bin/Release/net11.0-windows10.0.26100.0/win-x64/publish'
 $zipDir = Join-Path $root 'publish'
 
@@ -44,23 +45,32 @@ function Update-ManifestVersion {
     Set-Content -Path $Path -Value $text -NoNewline -Encoding UTF8
 }
 
-Write-Host "[1/5] Version -> $Version"
+Write-Host "[1/6] Version -> $Version"
 Update-CsprojVersion -Path $csproj -Version $Version
 Update-ManifestVersion -Path $manifest -Version $Version
 
 if ($SkipTests) {
-    Write-Host '[2/5] Tests skipped'
+    Write-Host '[2/6] Tests skipped'
 } else {
-    Write-Host '[2/5] Running tests'
+    Write-Host '[2/6] Running tests'
     dotnet test $tests
     if ($LASTEXITCODE -ne 0) { throw "Tests failed with exit code $LASTEXITCODE" }
 }
 
-Write-Host '[3/5] Publishing self-contained Release (win-x64)'
+Write-Host '[3/6] Publishing self-contained Release (win-x64)'
 dotnet publish $csproj -c Release -p:Platform=x64 -p:PublishProfile=win-x64
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE" }
 
-Write-Host '[4/5] Packing ZIP'
+# 命令行入口单独发布成单文件，放进 <app>\cli\：安装包和 ZIP 都会把它带上，
+# 安装目录里 {app}\cli 会被加进用户 PATH，所以 td 可以直接敲。
+Write-Host '[4/6] Publishing CLI (td.exe, single file)'
+$cliDir = Join-Path $publishDir 'cli'
+if (Test-Path $cliDir) { Remove-Item $cliDir -Recurse -Force }
+dotnet publish $cliProj -c Release -r win-x64 --self-contained `
+    -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o $cliDir
+if ($LASTEXITCODE -ne 0) { throw "CLI publish failed with exit code $LASTEXITCODE" }
+
+Write-Host '[5/6] Packing ZIP'
 New-Item -ItemType Directory -Path $zipDir -Force | Out-Null
 $zip = Join-Path $zipDir "ToDooo-$Version-win-x64.zip"
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) ('todooo-stage-' + [guid]::NewGuid().ToString('N'))
@@ -81,7 +91,7 @@ Write-Host "ZIP  : $zip"
 Write-Host ("SIZE : {0:N1} MB" -f ((Get-Item $zip).Length / 1MB))
 Write-Host "SHA  : $hash"
 
-Write-Host '[5/5] Building installer (skipped when Inno Setup is absent)'
+Write-Host '[6/6] Building installer (skipped when Inno Setup is absent)'
 $iscc = @(
     'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
     'C:\Program Files\Inno Setup 6\ISCC.exe'

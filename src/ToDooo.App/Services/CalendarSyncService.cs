@@ -16,6 +16,29 @@ public sealed record CalendarSyncResult(bool Succeeded, int CalendarCount, int E
     public static CalendarSyncResult Fail(string message) => new(false, 0, 0, message);
 }
 
+/// <summary>同步失败的性质。界面据此决定「说一句就够」还是「要给个修好的入口」。</summary>
+public enum CalendarSyncIssue
+{
+    /// <summary>没有失败。</summary>
+    None,
+
+    /// <summary>账号或密码不对：不会自己好，只能让用户重新连接。</summary>
+    Credentials,
+
+    /// <summary>连不上、超时：网络恢复后自己就好了。</summary>
+    Network,
+
+    /// <summary>服务器回了错（5xx、403 等）：留痕等下次重试。</summary>
+    Server,
+}
+
+/// <summary>最近一次同步失败的原因。</summary>
+public sealed record CalendarSyncFailure(CalendarSyncIssue Issue, string Message, DateTime At)
+{
+    /// <summary>true 表示光等着没用，必须用户动手（重新填密码）。</summary>
+    public bool NeedsUserAction => Issue == CalendarSyncIssue.Credentials;
+}
+
 /// <summary>
 /// 把 iCloud CalDAV 与本地日历缓存串起来：连接 → 发现集合 → 按窗口拉取 → 展开循环 → 写缓存。
 /// 单向为主（云端是事实源），本地改动通过 Write* 直接推送到云端后再刷新缓存。
@@ -36,6 +59,51 @@ public sealed class CalendarSyncService
 
     /// <summary>最近一次成功同步时间。</summary>
     public DateTime? LastSyncedAt { get; private set; }
+
+    /// <summary>
+    /// 最近一次同步失败的原因；同步成功后清空。
+    /// 界面靠它显示托盘感叹号、悬浮提示和手动同步的弹框文案。
+    /// </summary>
+    public CalendarSyncFailure? LastFailure { get; private set; }
+
+    /// <summary>成功或失败都会触发，界面据此刷新同步状态的展示。</summary>
+    public event EventHandler? StatusChanged;
+
+    /// <summary>把一次失败记下来并通知界面。</summary>
+    private void RecordFailure(CalDavException exception)
+    {
+        _consecutiveFailures++;
+
+        // 密码被拒不会自己好：直接把退避顶到上限，别拿着错密码每 5 分钟去敲一次 iCloud。
+        if (exception is CalDavAuthException)
+        {
+            _consecutiveFailures = Math.Max(_consecutiveFailures, 5);
+        }
+
+        LastFailure = new CalendarSyncFailure(ClassifyFailure(exception), exception.Message, DateTime.Now);
+        StatusChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>清掉失败状态（同步成功、重新填了密码、注销账号时）。</summary>
+    private void ClearFailure()
+    {
+        if (LastFailure is null)
+        {
+            return;
+        }
+
+        LastFailure = null;
+        StatusChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>把异常归类成界面需要区分的几档。纯函数，方便脱网测试。</summary>
+    public static CalendarSyncIssue ClassifyFailure(Exception exception) => exception switch
+    {
+        CalDavAuthException => CalendarSyncIssue.Credentials,
+        // StatusCode 0 是 CalDavClient 对「连不上 / 超时」的约定值。
+        CalDavException { StatusCode: 0 } => CalendarSyncIssue.Network,
+        _ => CalendarSyncIssue.Server,
+    };
 
     /// <summary>本地待补传的条数，界面可用来提示「有 N 项待同步」。</summary>
     public int PendingCount => _repository.PendingCount();
@@ -106,6 +174,10 @@ public sealed class CalendarSyncService
         _settings.Current.CalendarAppleId = appleId.Trim();
         _settings.Current.CalendarPasswordCipher = SecretProtector.Protect(password);
         _settings.Save();
+
+        // 换了凭据，上一次的「密码被拒」就不是当前状态了：先摘掉托盘感叹号，
+        // 新密码要是还不对，下一次同步会立刻把它装回去。
+        ClearFailure();
     }
 
     public void ClearCredentials()
@@ -114,6 +186,7 @@ public sealed class CalendarSyncService
         _settings.Current.CalendarPasswordCipher = string.Empty;
         _settings.Save();
         _repository.ClearAll();
+        ClearFailure();
         EventsChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -220,6 +293,7 @@ public sealed class CalendarSyncService
 
             _consecutiveFailures = 0;
             LastSyncedAt = DateTime.Now;
+            ClearFailure();
             EventsChanged?.Invoke(this, EventArgs.Empty);
             var message = failed.Count == 0
                 ? $"已同步 {calendars.Count} 个日历、{total} 个事件。"
@@ -228,7 +302,7 @@ public sealed class CalendarSyncService
         }
         catch (CalDavException exception)
         {
-            _consecutiveFailures++;
+            RecordFailure(exception);
             return CalendarSyncResult.Fail(exception.Message);
         }
         catch (OperationCanceledException)

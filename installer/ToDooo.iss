@@ -61,6 +61,46 @@ begin
   end;
 end;
 
+// 命令行入口：把安装目录下的 cli 子目录追加到用户 PATH，只加一次。
+// per-user 安装（PrivilegesRequired=lowest），所以只写 HKCU，不碰系统级 PATH。
+function NeedsAddPath(Param: string): Boolean;
+var
+  OrigPath: string;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', OrigPath) then
+  begin
+    Result := True;
+    exit;
+  end;
+
+  // 前后各补一个分号，开头 / 中间 / 结尾三种位置就能用同一个判断。
+  Result := Pos(';' + Uppercase(Param) + ';', ';' + Uppercase(OrigPath) + ';') = 0;
+end;
+
+procedure RemoveFromUserPath(Param: string);
+var
+  OrigPath: string;
+  Needle: string;
+  At: Integer;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', OrigPath) then
+    exit;
+
+  Needle := ';' + Param;
+  At := Pos(Uppercase(Needle), Uppercase(OrigPath));
+  if At = 0 then
+    exit;
+
+  Delete(OrigPath, At, Length(Needle));
+  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', OrigPath);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    RemoveFromUserPath(ExpandConstant('{app}\cli'));
+end;
+
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
@@ -69,6 +109,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Registry]
+; 让 td 能直接在终端里敲：把 {app}\cli 追加到用户 PATH，已经在了就不重复加。
+; 卸载时由 CurUninstallStepChanged 把这一个条目摘掉，不会动别的 PATH 内容。
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; \
+    ValueData: "{olddata};{app}\cli"; Check: NeedsAddPath('{app}\cli'); Flags: preservestringtype
 
 [Icons]
 Name: "{autoprograms}\ToDooo"; Filename: "{app}\ToDooo.exe"

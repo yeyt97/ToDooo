@@ -50,8 +50,35 @@ public sealed partial class MainWindow : Window
         };
         _tray.MenuRequested += ShowTrayMenu;
         _tray.Add();
+        UpdateTraySyncAttention();
         RefreshSecondaryTrays();
     }
+
+    /// <summary>
+    /// 日历同步出问题时，主托盘图标换成带感叹号的那张，鼠标悬停能看到具体原因；
+    /// 同步一恢复就换回普通图标。后台同步失败没有别的出声途径——日历窗和设置页可能根本没开。
+    /// </summary>
+    private void UpdateTraySyncAttention()
+    {
+        if (_tray is null)
+        {
+            return;
+        }
+
+        // 关掉同步或注销账号之后，上一次失败就不是当前状态了，别一直挂着感叹号。
+        if (!_calendarSync.IsConfigured || _calendarSync.LastFailure is not { } failure)
+        {
+            _tray.SetAttention(false);
+            return;
+        }
+
+        var label = TrayTooltip("待办");
+        _tray.SetAttention(true, $"{label} · 同步失败：{Shorten(failure.Message, 26)}");
+    }
+
+    /// <summary>悬浮提示只有一行，长的错误文案截断，别让它长到看不出重点。</summary>
+    private static string Shorten(string text, int max) =>
+        text.Length <= max ? text : text[..(max - 1)] + "…";
 
     private void RefreshSecondaryTrays()
     {

@@ -15,10 +15,10 @@
     <EnableMsixTooling>false</EnableMsixTooling>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.10.16</Version>
-    <AssemblyVersion>1.10.16.0</AssemblyVersion>
-    <FileVersion>1.10.16.0</FileVersion>
-    <InformationalVersion>1.10.16</InformationalVersion>
+    <Version>1.11.0</Version>
+    <AssemblyVersion>1.11.0.0</AssemblyVersion>
+    <FileVersion>1.11.0.0</FileVersion>
+    <InformationalVersion>1.11.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
@@ -42,6 +42,10 @@
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.6.5" />
   </ItemGroup>
 
+
+  <ItemGroup>
+    <Content Include="..\..\skills\todooo\SKILL.md" Link="skills\todooo\SKILL.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <!-- Publish Properties -->
   <PropertyGroup>

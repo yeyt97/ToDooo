@@ -5,12 +5,17 @@ namespace ToDooo.Interop;
 
 public sealed class TrayIcon : IDisposable
 {
+    /// <summary>带感叹号角标的备用图标，用来表达「这里需要你看一眼」。</summary>
+    private const string AttentionIconFile = "AttentionTray.ico";
+
     private readonly IntPtr _hwnd;
     private readonly uint _iconId;
     private readonly uint _callbackMessage;
-    private readonly string _tooltip;
+    private readonly string _defaultTooltip;
     private readonly string? _iconFile;
     private NativeMethods.NOTIFYICONDATAW _data;
+    private string _tooltip;
+    private bool _attention;
     private bool _added;
     private bool _usesVersion4;
 
@@ -20,8 +25,9 @@ public sealed class TrayIcon : IDisposable
         _hwnd = hwnd;
         _iconId = iconId;
         _callbackMessage = callbackMessage;
-        _tooltip = tooltip;
         _iconFile = iconFile;
+        _defaultTooltip = tooltip;
+        _tooltip = tooltip;
     }
 
     public event Action? ShowRequested;
@@ -35,13 +41,7 @@ public sealed class TrayIcon : IDisposable
             return;
         }
 
-        const uint imageIcon = 1, loadFromFile = 0x10;
-        var icon = _iconFile is null ? IntPtr.Zero : NativeMethods.LoadImageW(
-            IntPtr.Zero, Path.Combine(AppContext.BaseDirectory, "Assets", _iconFile), imageIcon, 0, 0, loadFromFile);
-        if (icon == IntPtr.Zero)
-        {
-            icon = NativeMethods.ExtractIconW(IntPtr.Zero, Environment.ProcessPath ?? string.Empty, 0);
-        }
+        var icon = LoadIcon(_attention ? AttentionIconFile : _iconFile);
         _data = new NativeMethods.NOTIFYICONDATAW
         {
             cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONDATAW>(),
@@ -78,6 +78,66 @@ public sealed class TrayIcon : IDisposable
     {
         _added = false;
         Add();
+    }
+
+    /// <summary>
+    /// 需要用户注意时换成带感叹号角标的图标，并把悬浮提示换成具体原因；恢复正常后换回来。
+    /// 状态没变化就直接返回——没有必要为了同样的状态反复调 NIM_MODIFY。
+    /// </summary>
+    public void SetAttention(bool attention, string? tooltip = null)
+    {
+        var nextTooltip = attention && !string.IsNullOrWhiteSpace(tooltip)
+            ? tooltip
+            : _defaultTooltip;
+        if (_attention == attention && string.Equals(_tooltip, nextTooltip, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _attention = attention;
+        _tooltip = nextTooltip;
+        if (!_added)
+        {
+            return;
+        }
+
+        var icon = LoadIcon(attention ? AttentionIconFile : _iconFile);
+        _data.uFlags = NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP;
+        _data.hIcon = icon;
+        _data.szTip = nextTooltip;
+        try
+        {
+            // Explorer copies the icon during the call; we own the handle afterwards.
+            NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref _data);
+        }
+        finally
+        {
+            if (icon != IntPtr.Zero && icon != new IntPtr(1))
+            {
+                NativeMethods.DestroyIcon(icon);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 按文件名从 Assets 取图标；取不到（文件被删、便携版拷贝不全）就退回 exe 内嵌图标，
+    /// 保证托盘上任何时候都有一张图，不会变成空白。
+    /// </summary>
+    private static IntPtr LoadIcon(string? iconFile)
+    {
+        const uint imageIcon = 1, loadFromFile = 0x10;
+        if (iconFile is not null)
+        {
+            var loaded = NativeMethods.LoadImageW(
+                IntPtr.Zero, Path.Combine(AppContext.BaseDirectory, "Assets", iconFile),
+                imageIcon, 0, 0, loadFromFile);
+            if (loaded != IntPtr.Zero)
+            {
+                return loaded;
+            }
+        }
+
+        return NativeMethods.ExtractIconW(IntPtr.Zero, Environment.ProcessPath ?? string.Empty, 0);
     }
 
     public void HandleMessage(IntPtr lParam)

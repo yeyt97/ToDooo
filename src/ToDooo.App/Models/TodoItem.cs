@@ -95,6 +95,12 @@ public partial class TodoItem : ObservableObject
     [ObservableProperty]
     private DateTime? snoozeUntil;
 
+    /// <summary>
+    /// 集成调用（td 命令行、将来的 MCP）的幂等键：同一个键只会落一条待办，
+    /// agent 超时重试不会把人家的列表写成一堆重复项。界面上建的不带这个键。
+    /// </summary>
+    public string DedupeKey { get; set; } = string.Empty;
+
     [ObservableProperty]
     private bool subtasksExpanded;
 

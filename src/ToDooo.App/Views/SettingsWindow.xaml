@@ -276,6 +276,25 @@
                     </Grid>
                 </RadioButton>
                 <RadioButton
+                    x:Name="NavAi"
+                    Checked="Nav_Checked"
+                    GroupName="SettingsNav"
+                    Style="{StaticResource NavItemStyle}"
+                    AutomationProperties.Name="AI"
+                    Tag="ai">
+                    <Grid x:Name="NavAiGrid" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="NavAiBarColumn" Width="4" />
+                            <ColumnDefinition x:Name="NavAiIconColumn" Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="NavAiBar" Width="4" Height="18" VerticalAlignment="Center"
+                            Background="{ThemeResource AccentBrush}" CornerRadius="2" Opacity="0" />
+                        <FontIcon x:Name="NavAiIcon" Grid.Column="1" FontSize="15" Glyph="&#xE99A;" />
+                        <TextBlock x:Name="NavAiText" Grid.Column="2" VerticalAlignment="Center" FontSize="13.5" Text="AI" />
+                    </Grid>
+                </RadioButton>
+                <RadioButton
                     x:Name="NavAbout"
                     Checked="Nav_Checked"
                     GroupName="SettingsNav"
@@ -1509,6 +1528,67 @@
                                     Click="OpenStickyFolder_Click"
                                     Content="打开目录" />
                             </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="AiPage" Grid.Row="1" Visibility="Collapsed"
+                    VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
+                    <StackPanel Margin="0,0,12,0">
+                        <!--  命令行入口  -->
+                        <Border Style="{StaticResource SettingCard}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="命令行入口（td）" />
+                                    <TextBlock x:Name="AiCliStatusText" Style="{StaticResource HintText}"
+                                        IsTextSelectionEnabled="True"
+                                        Text="AI Agent 通过命令行 td 与运行中的 ToDooo 通信，写入待办与日程后会立即同步到界面与提醒。" />
+                                </StackPanel>
+                                <Button x:Name="CopyCliPathButton" Grid.Column="1" VerticalAlignment="Center"
+                                    Click="CopyCliPath_Click" Content="复制路径" />
+                            </Grid>
+                        </Border>
+
+                        <!--  安装 Skill 提示词  -->
+                        <Border Style="{StaticResource SettingCard}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Style="{StaticResource LabelText}" Text="让 Agent 安装 Skill" />
+                                        <TextBlock Style="{StaticResource HintText}"
+                                            Text="复制下面这段提示词发给你的 AI Agent（Claude Code、Codex、Cursor 等），它会自动创建 ToDooo 技能并验证连通性。" />
+                                    </StackPanel>
+                                    <Button x:Name="CopyAiPromptButton" Grid.Column="1" VerticalAlignment="Center"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="CopyAiPrompt_Click" Content="复制提示词" />
+                                </Grid>
+
+                                <TextBox x:Name="AiPromptBox"
+                                    IsReadOnly="True"
+                                    AcceptsReturn="True"
+                                    TextWrapping="Wrap"
+                                    MaxHeight="240"
+                                    FontSize="12.5"
+                                    ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                            </StackPanel>
+                        </Border>
+
+                        <!--  常用命令速查  -->
+                        <Border Style="{StaticResource SettingCard}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Style="{StaticResource LabelText}" Text="常用命令" />
+                                <TextBlock Style="{StaticResource HintText}" IsTextSelectionEnabled="True"
+                                    FontFamily="Consolas" FontSize="12"
+                                    Text="td status&#x0a;td todo add 交周报 --due &quot;明天 9:00&quot; --important&#x0a;td todo list --filter open&#x0a;td cal add 组会 --start &quot;明天 15:00&quot; --location 3楼&#x0a;td schema --json" />
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>

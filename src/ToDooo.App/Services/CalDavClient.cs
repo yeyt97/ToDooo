@@ -7,7 +7,7 @@ using ToDooo.Models;
 namespace ToDooo.Services;
 
 /// <summary>CalDAV 调用失败的统一异常，携带 HTTP 状态码便于上层区分 401（凭据错）与网络错误。</summary>
-public sealed class CalDavException : Exception
+public class CalDavException : Exception
 {
     public CalDavException(string message, int statusCode = 0, Exception? inner = null)
         : base(message, inner)
@@ -16,6 +16,19 @@ public sealed class CalDavException : Exception
     }
 
     public int StatusCode { get; }
+}
+
+/// <summary>
+/// 服务器拒绝了这组 Apple ID / 应用专用密码。
+/// 单独一个类型，是因为这种失败不会自己好：调用方要停下来提示用户重新连接，
+/// 而不是当成网络抖动每隔几分钟再试一次。
+/// </summary>
+public sealed class CalDavAuthException : CalDavException
+{
+    public CalDavAuthException(string message, int statusCode = 401, Exception? inner = null)
+        : base(message, statusCode, inner)
+    {
+    }
 }
 
 /// <summary>
@@ -80,7 +93,7 @@ public sealed class CalDavClient : IDisposable
         var (status, body) = await SendAsync(PropFindMethod, DiscoveryBase + "/", principalBody, token);
         if (status == HttpStatusCode.Unauthorized)
         {
-            throw new CalDavException("Apple ID 或应用专用密码不正确。", 401);
+            throw new CalDavAuthException("Apple ID 或应用专用密码不正确。");
         }
 
         if ((int)status >= 400)
@@ -102,7 +115,7 @@ public sealed class CalDavClient : IDisposable
         var homeResponse = await SendAsync(PropFindMethod, principalUrl, homeBody, token);
         if (homeResponse.Status == HttpStatusCode.Unauthorized)
         {
-            throw new CalDavException("Apple ID 或应用专用密码不正确。", 401);
+            throw new CalDavAuthException("Apple ID 或应用专用密码不正确。");
         }
 
         var homeHref = GetHref(MatchBlock(homeResponse.Body, "calendar-home-set"));

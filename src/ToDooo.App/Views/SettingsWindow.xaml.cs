@@ -47,6 +47,12 @@ public sealed partial class SettingsWindow : Window
     private readonly Func<Task<string>>? _runBackup;
     private bool _backupActionInProgress;
     private bool _calendarReady;
+
+    /// <summary>
+    /// 已经连上账号、但用户点了「重新输入密码」：这时仍要显示账号表单。
+    /// 否则 UpdateCalendarStatus 每次都会按「已连接」把表单收起来，用户永远填不进去。
+    /// </summary>
+    private bool _credentialFormOpen;
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
     private SystemBackdropConfiguration? _backdropConfig;
@@ -84,6 +90,7 @@ public sealed partial class SettingsWindow : Window
 #if DEBUG
         AboutText.Text = $"版本 {AppInfo.DisplayVersion} · 测试版";
 #endif
+        InitAiPage();
 
         ThemeBox.SelectedIndex = settings.Current.ThemeMode;
         var transparency = Math.Clamp(1.0 - settings.Current.WindowOpacity, 0.0, 0.9);
@@ -134,6 +141,12 @@ public sealed partial class SettingsWindow : Window
         LoadPlaceSettings();
         LoadBackupSettings();
 
+        // 后台同步失败/恢复时，设置页开着也要跟着变：状态卡、按钮旁边那行、账号表单的可见性。
+        if (_calendarSync is not null)
+        {
+            _calendarSync.StatusChanged += OnCalendarSyncStatusChanged;
+        }
+
         // 后台检查发现过新版本时，进设置就能看到，不用再点一次检查。
         if (!string.IsNullOrWhiteSpace(settings.Current.PendingUpdateVersion))
         {
@@ -155,6 +168,7 @@ public sealed partial class SettingsWindow : Window
             if (_calendarSync is not null)
             {
                 _calendarSync.Repository.SourceVisibilityChanged -= OnSourceVisibilityChanged;
+                _calendarSync.StatusChanged -= OnCalendarSyncStatusChanged;
             }
         };
 
@@ -278,6 +292,7 @@ public sealed partial class SettingsWindow : Window
         RemindersPage.Visibility = tag == "reminders" ? Visibility.Visible : Visibility.Collapsed;
         CalendarPage.Visibility = tag == "calendar" ? Visibility.Visible : Visibility.Collapsed;
         StickyPage.Visibility = tag == "sticky" ? Visibility.Visible : Visibility.Collapsed;
+        AiPage.Visibility = tag == "ai" ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
 
         SectionTitle.Text = tag switch
@@ -286,6 +301,7 @@ public sealed partial class SettingsWindow : Window
             "reminders" => "提醒事项",
             "calendar" => "日历",
             "sticky" => "便签",
+            "ai" => "AI",
             "about" => "关于",
             _ => "通用",
         };
@@ -306,6 +322,7 @@ public sealed partial class SettingsWindow : Window
         "reminders" => RemindersPage,
         "calendar" => CalendarPage,
         "sticky" => StickyPage,
+        "ai" => AiPage,
         "about" => AboutPage,
         _ => GeneralPage,
     };
@@ -347,7 +364,7 @@ public sealed partial class SettingsWindow : Window
     {
         // XAML 加载过程中 Checked 可能先于其它元素就绪触发，等全部就位后再画。
         if (NavGeneralBar is null || NavRemindersBar is null || NavCalendarBar is null || NavStickyBar is null ||
-            NavAppearanceBar is null)
+            NavAppearanceBar is null || NavAiBar is null)
         {
             return;
         }
@@ -506,6 +523,7 @@ public sealed partial class SettingsWindow : Window
             Make("reminders", NavReminders, NavRemindersBar, NavRemindersIcon, NavRemindersText, NavRemindersGrid, NavRemindersBarColumn, NavRemindersIconColumn),
             Make("calendar", NavCalendar, NavCalendarBar, NavCalendarIcon, NavCalendarText, NavCalendarGrid, NavCalendarBarColumn, NavCalendarIconColumn),
             Make("sticky", NavSticky, NavStickyBar, NavStickyIcon, NavStickyText, NavStickyGrid, NavStickyBarColumn, NavStickyIconColumn),
+            Make("ai", NavAi, NavAiBar, NavAiIcon, NavAiText, NavAiGrid, NavAiBarColumn, NavAiIconColumn),
             Make("about", NavAbout, NavAboutBar, NavAboutIcon, NavAboutText, NavAboutGrid, NavAboutBarColumn, NavAboutIconColumn),
         };
 
@@ -517,6 +535,7 @@ public sealed partial class SettingsWindow : Window
         NavGeneral.IsChecked == true ? "general" :
         NavReminders.IsChecked == true ? "reminders" :
         NavSticky.IsChecked == true ? "sticky" :
+        NavAi.IsChecked == true ? "ai" :
         NavAbout.IsChecked == true ? "about" : "calendar";
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _navAnimTimer;
@@ -2340,7 +2359,7 @@ public sealed partial class SettingsWindow : Window
         _calendarReady = true;
     }
 
-    /// <summary>「最近同步时间 + 待补传条数」，让用户能看出是否还有东西没上云。</summary>
+    /// <summary>「最近同步时间 + 待补传条数 + 失败原因」，让用户能看出是否还有东西没上云。</summary>
     private void UpdateSyncStatusText()
     {
         if (_calendarSync is null || SyncStatusText is null)
@@ -2350,11 +2369,48 @@ public sealed partial class SettingsWindow : Window
 
         var pending = _calendarSync.PendingCount;
         var synced = _calendarSync.LastSyncedAt;
-        SyncStatusText.Text = synced is null
-            ? pending > 0 ? $"尚未同步，{pending} 项待上传" : "尚未同步"
-            : pending > 0
-                ? $"上次同步 {synced:HH:mm}，{pending} 项待上传"
-                : $"上次同步 {synced:HH:mm}";
+        var failure = _calendarSync.LastFailure;
+
+        var headline = synced is null ? "尚未同步" : $"上次同步 {synced:HH:mm}";
+        if (failure is not null)
+        {
+            // 失败原因放在按钮旁边这一行，而不是页面顶部的状态卡：用户点完就在这儿找结果。
+            _syncStatusBrush ??= SyncStatusText.Foreground;
+            SyncStatusText.Text = $"{headline}，之后同步失败：{failure.Message}";
+            SyncStatusText.Foreground = (Brush)Application.Current.Resources["OverdueBrush"];
+        }
+        else
+        {
+            if (_syncStatusBrush is not null)
+            {
+                SyncStatusText.Foreground = _syncStatusBrush;
+            }
+
+            SyncStatusText.Text = pending > 0 ? $"{headline}，{pending} 项待上传" : headline;
+        }
+    }
+
+    /// <summary>状态行恢复正常颜色时要用回的那支画刷（失败时会临时改成警示色）。</summary>
+    private Brush? _syncStatusBrush;
+
+    /// <summary>后台同步有结果（成功或失败）时，把这一页的同步状态刷新一遍。</summary>
+    private void OnCalendarSyncStatusChanged(object? sender, EventArgs e)
+    {
+        if (_closing)
+        {
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_closing)
+            {
+                return;
+            }
+
+            UpdateCalendarStatus();
+            UpdateSyncStatusText();
+        });
     }
 
     /// <summary>
@@ -2449,18 +2505,30 @@ public sealed partial class SettingsWindow : Window
         CalendarOnlinePanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
 
         var connected = _calendarSync.IsConfigured;
+        var needForm = !connected || _credentialFormOpen;
 
         // 状态卡：圆点 + 一句话标题说清连没连上，细节放第二行。
         CalendarHeadlineText.Text = connected ? $"已连接 {AccountMask.Apply(_calendarSync.AppleId)}" : "iCloud 日历尚未连接";
-        CalendarStatusText.Text = connected
-            ? "日程会与 iCloud 双向同步。待办只存在本机。"
-            : "按下面三步操作，大约两分钟。";
-        CalendarStatusDot.Fill = (Brush)Application.Current.Resources[
-            connected ? "AccentBrush" : "TextMutedBrush"];
+        if (_credentialFormOpen && connected)
+        {
+            CalendarStatusText.Text = "应用专用密码被拒绝或已失效，重新生成一个填到下面即可。";
+            CalendarStatusDot.Fill = (Brush)Application.Current.Resources["OverdueBrush"];
+        }
+        else if (connected)
+        {
+            CalendarStatusText.Text = "日程会与 iCloud 双向同步。待办只存在本机。";
+            CalendarStatusDot.Fill = (Brush)Application.Current.Resources["AccentBrush"];
+        }
+        else
+        {
+            CalendarStatusText.Text = "按下面三步操作，大约两分钟。";
+            CalendarStatusDot.Fill = (Brush)Application.Current.Resources["TextMutedBrush"];
+        }
 
         // 教程和登录表单只在没连接时出现：连上以后收起来，换账号走「注销」——点了表单再回来。
-        CalendarSetupPanel.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
-        CalendarFormCard.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+        // 「重新输入密码」是例外：连上了也要把表单重新露出来。
+        CalendarSetupPanel.Visibility = needForm ? Visibility.Visible : Visibility.Collapsed;
+        CalendarFormCard.Visibility = needForm ? Visibility.Visible : Visibility.Collapsed;
         CalendarClearButton.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -2695,6 +2763,8 @@ public sealed partial class SettingsWindow : Window
 
             _calendarSync.SaveCredentials(appleId, effectivePassword);
             AppPasswordBox.Password = string.Empty;
+            // 密码已经换成新的，账号表单可以收起来了。
+            _credentialFormOpen = false;
             CalendarStatusText.Text = result.Message + " 正在同步…";
 
             var now = DateTime.Today;
@@ -2729,6 +2799,7 @@ public sealed partial class SettingsWindow : Window
         }
 
         _calendarSync.ClearCredentials();
+        _credentialFormOpen = false;
         AppleIdBox.Text = string.Empty;
         AppPasswordBox.Password = string.Empty;
         UpdateCalendarStatus();
@@ -2745,8 +2816,16 @@ public sealed partial class SettingsWindow : Window
 
     private async void CalendarSyncNow_Click(object sender, RoutedEventArgs e)
     {
-        if (_calendarSync is null || !_calendarSync.IsConfigured)
+        if (_calendarSync is null)
         {
+            return;
+        }
+
+        if (!_calendarSync.IsConfigured)
+        {
+            var missing = CreateDialog("还没有连接 iCloud", "填上 Apple ID 和应用专用密码后，才能手动同步。");
+            await missing.ShowAsync();
+            CalendarFormCard.StartBringIntoView();
             return;
         }
 
@@ -2765,11 +2844,52 @@ public sealed partial class SettingsWindow : Window
             RebuildCalendarSources();
             UpdateSyncStatusText();
             _settingsChanged();
+
+            // 先把这一页刷成失败的样子再弹框：关掉弹框后按钮旁边那行还留着原因。
+            if (!result.Succeeded)
+            {
+                await ShowSyncFailureAsync(result.Message);
+            }
         }
         finally
         {
             SyncNowButton.IsEnabled = true;
         }
+    }
+
+    /// <summary>
+    /// 手动同步失败的说明。密码类错误直接给「重新输入密码」——只说一句「密码不对」而不给入口，
+    /// 用户还得自己回去找账号表单。
+    /// </summary>
+    private async Task ShowSyncFailureAsync(string message)
+    {
+        var needsPassword = _calendarSync?.LastFailure?.NeedsUserAction == true;
+        var content = needsPassword
+            ? $"{message}\n\n日程仍保存在本机，重新填一个应用专用密码后会自动补上。"
+            : message;
+        var dialog = CreateDialog("同步失败", content,
+            primaryText: needsPassword ? "重新输入密码" : string.Empty,
+            closeText: needsPassword ? "关闭" : "知道了");
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            BeginRelogin();
+        }
+    }
+
+    /// <summary>
+    /// 展开账号表单并落到密码框：同步失败弹框里的「重新输入密码」、以及托盘上的提示都走这里。
+    /// </summary>
+    public void BeginRelogin()
+    {
+        NavCalendar.IsChecked = true;
+        _credentialFormOpen = true;
+        UpdateCalendarStatus();
+        UpdateSyncStatusText();
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            CalendarFormCard.StartBringIntoView();
+            AppPasswordBox.Focus(FocusState.Programmatic);
+        });
     }
 
     private void CalendarRefreshBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2783,6 +2903,134 @@ public sealed partial class SettingsWindow : Window
         _settings.Current.CalendarRefreshMinutes = RefreshOptions[index];
         _settings.Save();
         _settingsChanged();
+    }
+
+    // ---- AI / CLI 集成页 -----------------------------------------------------
+
+    private string? _resolvedCliPath;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _aiCopyResetTimer;
+
+    private void InitAiPage()
+    {
+        _resolvedCliPath = ResolveCliPath();
+        AiCliStatusText.Text = _resolvedCliPath is not null
+            ? $"已检测到命令行工具：{_resolvedCliPath}"
+            : "未在安装目录检测到 td.exe（安装正式版后会自动配置到 PATH）。";
+        CopyCliPathButton.IsEnabled = _resolvedCliPath is not null;
+        AiPromptBox.Text = BuildAgentSkillPrompt(_resolvedCliPath);
+    }
+
+    private static string? ResolveCliPath()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        var candidates = new[]
+        {
+            System.IO.Path.Combine(baseDir, "cli", "td.exe"),
+            System.IO.Path.Combine(baseDir, "td.exe"),
+        };
+
+        foreach (var path in candidates)
+        {
+            if (File.Exists(path))
+            {
+                return System.IO.Path.GetFullPath(path);
+            }
+        }
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            try
+            {
+                var candidate = System.IO.Path.Combine(dir, "td.exe");
+                if (File.Exists(candidate))
+                {
+                    return System.IO.Path.GetFullPath(candidate);
+                }
+            }
+            catch
+            {
+                // 忽略 PATH 中的非法片段
+            }
+        }
+
+        return null;
+    }
+
+    private static string BuildAgentSkillPrompt(string? cliPath)
+    {
+        var cmdHint = cliPath is not null
+            ? $"命令行工具路径：`{cliPath}`（若已加入 PATH 可直接执行 `td`）。"
+            : "命令行工具名：`td`（位于 ToDooo 安装目录的 `cli\\td.exe`）。";
+
+        var skillPath = System.IO.Path.Combine(AppContext.BaseDirectory, "skills", "todooo", "SKILL.md");
+        var skillContent = File.Exists(skillPath)
+            ? File.ReadAllText(skillPath).Trim()
+            : null;
+
+        if (skillContent is not null)
+        {
+            return $"""
+                请帮我安装 ToDooo 的官方本地 Skill（`todooo`）。不要自行改写命令和参数格式，直接按以下内容原样写入。
+
+                {cmdHint}
+
+                步骤：
+                1. 在你的 Skills 目录中创建 `todooo/SKILL.md`，将下方代码块里的内容原样保存。
+                2. 执行一次 `td status --json`（如不在 PATH 请使用上面的完整路径）验证连通性，并告诉我 Skill 安装路径和当前待办概况。
+
+                ````markdown
+                {skillContent}
+                ````
+                """;
+        }
+
+        return $"""
+            请帮我安装一个名为 `todooo` 的本地 Skill，用于通过命令行管理我电脑上的 ToDooo 待办和日历。
+
+            {cmdHint}
+
+            请先执行 `td schema --json` 获取所有命令、参数、时间格式和退出码约定，然后在你的 Skills 目录中创建 `todooo/SKILL.md`，最后执行 `td status --json` 验证连通性。
+            """;
+    }
+
+    private void CopyAiPrompt_Click(object sender, RoutedEventArgs e)
+    {
+        CopyTextToClipboard(AiPromptBox.Text);
+        FlashButtonLabel(CopyAiPromptButton, "已复制 ✓", "复制提示词");
+    }
+
+    private void CopyCliPath_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_resolvedCliPath))
+        {
+            return;
+        }
+
+        CopyTextToClipboard(_resolvedCliPath);
+        FlashButtonLabel(CopyCliPathButton, "已复制 ✓", "复制路径");
+    }
+
+    private static void CopyTextToClipboard(string text)
+    {
+        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+    }
+
+    private void FlashButtonLabel(Button button, string temporary, string original)
+    {
+        button.Content = temporary;
+        _aiCopyResetTimer?.Stop();
+        _aiCopyResetTimer = DispatcherQueue.CreateTimer();
+        _aiCopyResetTimer.Interval = TimeSpan.FromSeconds(2);
+        _aiCopyResetTimer.IsRepeating = false;
+        _aiCopyResetTimer.Tick += (_, _) =>
+        {
+            CopyAiPromptButton.Content = "复制提示词";
+            CopyCliPathButton.Content = "复制路径";
+        };
+        _aiCopyResetTimer.Start();
     }
 
     private void DoneButton_Click(object sender, RoutedEventArgs e) => CloseWindow();

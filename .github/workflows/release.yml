@@ -34,6 +34,13 @@ jobs:
       - name: Publish
         run: dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -p:Platform=x64 -p:PublishProfile=win-x64 -o out/publish
 
+      - name: Publish CLI
+        run: >
+          dotnet publish src/ToDooo.Cli/ToDooo.Cli.csproj
+          -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false
+          -o out/publish/cli
+
       - name: Package
         shell: pwsh
         run: |

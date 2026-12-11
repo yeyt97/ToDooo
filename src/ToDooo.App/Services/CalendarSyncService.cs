@@ -62,7 +62,7 @@ public sealed class CalendarSyncService
 
     /// <summary>
     /// 最近一次同步失败的原因；同步成功后清空。
-    /// 界面靠它显示托盘感叹号、悬浮提示和手动同步的弹框文案。
+    /// 界面靠它显示托盘角标、悬浮提示和手动同步的弹框文案。
     /// </summary>
     public CalendarSyncFailure? LastFailure { get; private set; }
 
@@ -175,7 +175,7 @@ public sealed class CalendarSyncService
         _settings.Current.CalendarPasswordCipher = SecretProtector.Protect(password);
         _settings.Save();
 
-        // 换了凭据，上一次的「密码被拒」就不是当前状态了：先摘掉托盘感叹号，
+        // 换了凭据，上一次的「密码被拒」就不是当前状态了：先摘掉托盘角标，
         // 新密码要是还不对，下一次同步会立刻把它装回去。
         ClearFailure();
     }

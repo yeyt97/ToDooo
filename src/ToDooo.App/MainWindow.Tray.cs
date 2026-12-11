@@ -55,7 +55,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 日历同步出问题时，主托盘图标换成带感叹号的那张，鼠标悬停能看到具体原因；
+    /// 日历同步出问题时，主托盘图标换成带橙色圆点的那张，鼠标悬停能看到具体原因；
     /// 同步一恢复就换回普通图标。后台同步失败没有别的出声途径——日历窗和设置页可能根本没开。
     /// </summary>
     private void UpdateTraySyncAttention()
@@ -65,7 +65,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // 关掉同步或注销账号之后，上一次失败就不是当前状态了，别一直挂着感叹号。
+        // 关掉同步或注销账号之后，上一次失败就不是当前状态了，别一直挂着角标。
         if (!_calendarSync.IsConfigured || _calendarSync.LastFailure is not { } failure)
         {
             _tray.SetAttention(false);

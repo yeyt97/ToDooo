@@ -588,7 +588,7 @@ public sealed partial class CalendarWindow : UserControl
     /// <summary>
     /// 同步远端并刷新。窗口默认覆盖锚点前后 12 个月。
     /// <paramref name="userInitiated"/> 为 true 表示用户主动点了同步：这种情况失败必须弹框说清楚，
-    /// 后台自动同步则安静失败，交给托盘感叹号和悬浮提示。
+    /// 后台自动同步则安静失败，交给托盘角标和悬浮提示。
     /// </summary>
     private async Task SyncAndRefreshAsync(bool showSkeleton = false, bool userInitiated = false)
     {

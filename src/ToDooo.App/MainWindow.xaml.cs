@@ -123,7 +123,7 @@ public sealed partial class MainWindow : Window
 
         HookNetworkRecovery();
 
-        // 同步失败/恢复时同步更新托盘图标（感叹号 + 悬浮提示）。后台同步是静默跑的，
+        // 同步失败/恢复时同步更新托盘图标（橙色圆点角标 + 悬浮提示）。后台同步是静默跑的，
         // 托盘是它唯一能在用户不打开任何窗口时留下痕迹的地方。
         _calendarSync.StatusChanged += (_, _) => _dispatcher.TryEnqueue(UpdateTraySyncAttention);
 
@@ -985,7 +985,7 @@ public sealed partial class MainWindow : Window
     private void OnSettingsChanged()
     {
         RefreshSecondaryTrays();
-        // 关了同步开关之后托盘不该还挂着感叹号。
+        // 关了同步开关之后托盘不该还挂着角标。
         UpdateTraySyncAttention();
         ConfigureBackupTimer();
         ApplyAppearance();

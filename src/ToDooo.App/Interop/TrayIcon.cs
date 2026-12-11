@@ -5,7 +5,7 @@ namespace ToDooo.Interop;
 
 public sealed class TrayIcon : IDisposable
 {
-    /// <summary>带感叹号角标的备用图标，用来表达「这里需要你看一眼」。</summary>
+    /// <summary>带橙色圆点角标的备用图标，用来表达「这里需要你看一眼」。</summary>
     private const string AttentionIconFile = "AttentionTray.ico";
 
     private readonly IntPtr _hwnd;
@@ -81,7 +81,7 @@ public sealed class TrayIcon : IDisposable
     }
 
     /// <summary>
-    /// 需要用户注意时换成带感叹号角标的图标，并把悬浮提示换成具体原因；恢复正常后换回来。
+    /// 需要用户注意时换成带橙色圆点角标的图标，并把悬浮提示换成具体原因；恢复正常后换回来。
     /// 状态没变化就直接返回——没有必要为了同样的状态反复调 NIM_MODIFY。
     /// </summary>
     public void SetAttention(bool attention, string? tooltip = null)

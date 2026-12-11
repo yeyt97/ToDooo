@@ -45,32 +45,57 @@ function Update-ManifestVersion {
     Set-Content -Path $Path -Value $text -NoNewline -Encoding UTF8
 }
 
-Write-Host "[1/6] Version -> $Version"
+Write-Host "[1/7] Version -> $Version"
 Update-CsprojVersion -Path $csproj -Version $Version
 Update-ManifestVersion -Path $manifest -Version $Version
 
+# 从 CHANGELOG.md 抽出本版本一节，写成 RELEASE_NOTES.md：
+# CI 用它当 GitHub Release 正文，所以缺这一节就直接失败，免得又发出「没有更新内容」的版本。
+Write-Host "[2/7] Release notes -> $Version"
+$changelog = Join-Path $root 'CHANGELOG.md'
+$notesPath = Join-Path $root 'RELEASE_NOTES.md'
+if (-not (Test-Path $changelog)) { throw "CHANGELOG.md not found: $changelog" }
+$lines = @(Get-Content $changelog)
+$start = -1
+$end = -1
+for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -notmatch '^##\s') { continue }
+    if ($start -lt 0) {
+        if ($lines[$i] -match ('^##\s+' + [regex]::Escape($Version) + '(\s|$)')) { $start = $i }
+    } else {
+        $end = $i
+        break
+    }
+}
+if ($start -lt 0) { throw "CHANGELOG.md has no section for $Version. Add one before releasing." }
+if ($end -lt 0) { $end = $lines.Count }
+$body = (($lines[($start + 1)..($end - 1)]) -join "`n").Trim()
+if ($body.Length -lt 10) { throw "CHANGELOG.md section for $Version is empty." }
+Set-Content -Path $notesPath -Value $body -Encoding UTF8
+Write-Host "  $($body.Length) chars"
+
 if ($SkipTests) {
-    Write-Host '[2/6] Tests skipped'
+    Write-Host '[3/7] Tests skipped'
 } else {
-    Write-Host '[2/6] Running tests'
+    Write-Host '[3/7] Running tests'
     dotnet test $tests
     if ($LASTEXITCODE -ne 0) { throw "Tests failed with exit code $LASTEXITCODE" }
 }
 
-Write-Host '[3/6] Publishing self-contained Release (win-x64)'
+Write-Host '[4/7] Publishing self-contained Release (win-x64)'
 dotnet publish $csproj -c Release -p:Platform=x64 -p:PublishProfile=win-x64
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE" }
 
 # 命令行入口单独发布成单文件，放进 <app>\cli\：安装包和 ZIP 都会把它带上，
 # 安装目录里 {app}\cli 会被加进用户 PATH，所以 td 可以直接敲。
-Write-Host '[4/6] Publishing CLI (td.exe, single file)'
+Write-Host '[5/7] Publishing CLI (td.exe, single file)'
 $cliDir = Join-Path $publishDir 'cli'
 if (Test-Path $cliDir) { Remove-Item $cliDir -Recurse -Force }
 dotnet publish $cliProj -c Release -r win-x64 --self-contained `
     -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o $cliDir
 if ($LASTEXITCODE -ne 0) { throw "CLI publish failed with exit code $LASTEXITCODE" }
 
-Write-Host '[5/6] Packing ZIP'
+Write-Host '[6/7] Packing ZIP'
 New-Item -ItemType Directory -Path $zipDir -Force | Out-Null
 $zip = Join-Path $zipDir "ToDooo-$Version-win-x64.zip"
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) ('todooo-stage-' + [guid]::NewGuid().ToString('N'))
@@ -91,7 +116,7 @@ Write-Host "ZIP  : $zip"
 Write-Host ("SIZE : {0:N1} MB" -f ((Get-Item $zip).Length / 1MB))
 Write-Host "SHA  : $hash"
 
-Write-Host '[6/6] Building installer (skipped when Inno Setup is absent)'
+Write-Host '[7/7] Building installer (skipped when Inno Setup is absent)'
 $iscc = @(
     'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
     'C:\Program Files\Inno Setup 6\ISCC.exe'

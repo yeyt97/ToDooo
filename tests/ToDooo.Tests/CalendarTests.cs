@@ -464,6 +464,24 @@ public class MonthWeekLayoutTests
 
         Assert.True(layout.IsEmpty);
     }
+
+    [Fact]
+    public void SpanningEvent_KeepsTopLane_OverAllDayEvent()
+    {
+        // 跨日色条横跨多列，必须压在第一排；同一天的全天事件让到第二排。
+        var layout = MonthWeekLayout.Build(
+            new[]
+            {
+                Evt(new DateTime(2026, 11, 3, 14, 0, 0), new DateTime(2026, 11, 6, 12, 0, 0)),
+                Evt(new DateTime(2026, 11, 4), new DateTime(2026, 11, 5), allDay: true),
+            },
+            WeekStartDate);
+
+        var spanning = layout.Bars.Single(bar => bar.ColumnSpan > 1);
+        var allDay = layout.Bars.Single(bar => bar.ColumnSpan == 1);
+        Assert.Equal(0, spanning.Lane);
+        Assert.Equal(1, allDay.Lane);
+    }
 }
 
 public class CalendarSyncExpandTests

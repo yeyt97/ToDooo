@@ -78,9 +78,11 @@ public static class MonthWeekLayout
             candidates.Add((evt, startCol, endCol, (evtStart < weekStart), (evtEnd > weekEndDate)));
         }
 
-        // 全天/跨日事件优先占上面的槽位，再按开始时间、长度排。
+        // 跨日色条一律压在最上面：它横跨多列，放在第二排会让人第一眼找不到起点。
+        // 其后才是全天事件、再按起始列、长度、开始时间排。
         var ordered = candidates
-            .OrderByDescending(c => c.Event.IsAllDay)
+            .OrderByDescending(c => c.EndCol > c.StartCol)
+            .ThenByDescending(c => c.Event.IsAllDay)
             .ThenBy(c => c.StartCol)
             .ThenByDescending(c => c.EndCol - c.StartCol)
             .ThenBy(c => c.Event.StartAt)

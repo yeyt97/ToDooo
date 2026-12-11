@@ -89,6 +89,9 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
+          # 正文来自 release.ps1 从 CHANGELOG.md 抽出的这一节，别再让 GitHub 从
+          # 只有 "release: vX" 的提交里瞎编。
+          body_path: RELEASE_NOTES.md
           files: |
             ToDooo-*-win-x64.zip
             ToDooo-*-win-x64.zip.sha256

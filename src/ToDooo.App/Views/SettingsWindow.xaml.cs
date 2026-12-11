@@ -3011,6 +3011,12 @@ public sealed partial class SettingsWindow : Window
         FlashButtonLabel(CopyCliPathButton, "已复制 ✓", "复制路径");
     }
 
+    private void CopySkillInstall_Click(object sender, RoutedEventArgs e)
+    {
+        CopyTextToClipboard("npx skills add yeyt97/ToDooo");
+        FlashButtonLabel(CopySkillInstallButton, "已复制 ✓", "复制命令");
+    }
+
     private static void CopyTextToClipboard(string text)
     {
         var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
@@ -3029,6 +3035,7 @@ public sealed partial class SettingsWindow : Window
         {
             CopyAiPromptButton.Content = "复制提示词";
             CopyCliPathButton.Content = "复制路径";
+            CopySkillInstallButton.Content = "复制命令";
         };
         _aiCopyResetTimer.Start();
     }

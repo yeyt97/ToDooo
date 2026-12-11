@@ -1553,6 +1553,28 @@
                             </Grid>
                         </Border>
 
+                        <!--  从 GitHub 安装（支持自动更新）  -->
+                        <Border Style="{StaticResource SettingCard}">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Style="{StaticResource LabelText}" Text="从 GitHub 安装 Skill（支持自动更新）" />
+                                        <TextBlock Style="{StaticResource HintText}"
+                                            Text="推荐：在支持 Skill 管理的工具（如 Magpie、skills CLI）中直接填写仓库 yeyt97/ToDooo，后续上游更新会自动同步。" />
+                                    </StackPanel>
+                                    <Button x:Name="CopySkillInstallButton" Grid.Column="1" VerticalAlignment="Center"
+                                        Click="CopySkillInstall_Click" Content="复制命令" />
+                                </Grid>
+                                <TextBlock Style="{StaticResource HintText}" IsTextSelectionEnabled="True"
+                                    FontFamily="Consolas" FontSize="12"
+                                    Text="npx skills add yeyt97/ToDooo" />
+                            </StackPanel>
+                        </Border>
+
                         <!--  安装 Skill 提示词  -->
                         <Border Style="{StaticResource SettingCard}">
                             <StackPanel Spacing="12">

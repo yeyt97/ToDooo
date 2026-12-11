@@ -2914,8 +2914,8 @@ public sealed partial class SettingsWindow : Window
     {
         _resolvedCliPath = ResolveCliPath();
         AiCliStatusText.Text = _resolvedCliPath is not null
-            ? $"已检测到命令行工具：{_resolvedCliPath}"
-            : "未在安装目录检测到 td.exe（安装正式版后会自动配置到 PATH）。";
+            ? $"已就绪：{_resolvedCliPath}"
+            : "未找到 td.exe（安装正式版后会自动加入 PATH）。";
         CopyCliPathButton.IsEnabled = _resolvedCliPath is not null;
         AiPromptBox.Text = BuildAgentSkillPrompt(_resolvedCliPath);
     }

@@ -1401,7 +1401,6 @@ public sealed partial class CalendarWindow : UserControl
             Dictionary<DateTime, List<CalendarEntry>> datedMap,
             double scale,
             double headerHeight,
-            double laneHeight,
             double laneStride,
             int maxLanes)
         {
@@ -1458,7 +1457,7 @@ public sealed partial class CalendarWindow : UserControl
 
             foreach (var bar in layout.Bars)
             {
-                var barElement = BuildEventBar(bar, laneHeight, scale, weekStartDate);
+                var barElement = BuildEventBar(bar, scale, weekStartDate);
                 Grid.SetRow(barElement, bar.Lane + 1);
                 Grid.SetColumn(barElement, bar.StartColumn);
                 Grid.SetColumnSpan(barElement, bar.ColumnSpan);
@@ -1483,7 +1482,7 @@ public sealed partial class CalendarWindow : UserControl
             for (var w = 0; w < weekCount; w++)
             {
                 var weekStartDate = _monthGridStart.AddDays((startWeekIndex + w) * 7);
-                monthGrid.Children.Add(BuildWeekRow(weekStartDate, datedMap, scale, headerHeight, laneHeight, laneStride, maxLanes));
+                monthGrid.Children.Add(BuildWeekRow(weekStartDate, datedMap, scale, headerHeight, laneStride, maxLanes));
             }
         }
 
@@ -1498,7 +1497,7 @@ public sealed partial class CalendarWindow : UserControl
             for (var w = 0; w < weekCount; w++)
             {
                 var weekStartDate = _monthGridStart.AddDays(w * 7);
-                monthGrid.Children.Insert(w, BuildWeekRow(weekStartDate, datedMap, scale, headerHeight, laneHeight, laneStride, maxLanes));
+                monthGrid.Children.Insert(w, BuildWeekRow(weekStartDate, datedMap, scale, headerHeight, laneStride, maxLanes));
             }
         }
 
@@ -2479,65 +2478,14 @@ public sealed partial class CalendarWindow : UserControl
     /// 画一条跨日事件色条。首尾是否圆角取决于它在整段里是否真的起点/终点，
     /// 这样跨周时左右会顶到格子边缘，看起来是连续的一条。
     /// </summary>
-    private Border BuildEventBar(EventBar bar, double laneHeight, double scale, DateTime weekStartDate)
+    private Border BuildEventBar(EventBar bar, double scale, DateTime weekStartDate)
     {
-        var color = ParseCalendarColor(bar.Event.Color);
-
-        // 苹果原色饱和度高，整块铺满很刺眼。做法与系统日历一致：
-        // 底色用低透明度同色，左侧一条实色竖线，文字用近前景色。
-        var dark = _settings is null || Appearance.IsDark((ThemeMode)_settings.Current.ThemeMode);
-        var fill = Color.FromArgb(dark ? (byte)0x2E : (byte)0x24, color.R, color.G, color.B);
-        var stripe = Color.FromArgb(0xFF,
-            (byte)(color.R * 0.72 + (dark ? 0 : 40)),
-            (byte)(color.G * 0.72 + (dark ? 0 : 40)),
-            (byte)(color.B * 0.72 + (dark ? 0 : 40)));
-
-        var text = new TextBlock
-        {
-            Text = bar.Event.Summary,
-            FontSize = Math.Round(9.5 * scale * CalendarFontFactor(), 1),
-            MaxLines = 1,
-            TextTrimming = TextTrimming.Clip,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"],
-        };
-
-        // 与待办 chip、单日日程 chip 共用同一套左缘度量：
-        // 格子内容左缘 → 3px 内边距 → 2.5px 竖线 → 4px 间距 → 正文，三者严格重合。
-        var gap = Math.Round(GridEventGap * scale);
-        var stripeWidth = Math.Max(2, Math.Round(GridEventStripeWidth * scale));
-        var stripeHeight = Math.Max(6, laneHeight - Math.Round(4 * scale));
-
-        var stripeBar = new Border
-        {
-            Width = stripeWidth,
-            Height = stripeHeight,
-            CornerRadius = new CornerRadius(stripeWidth / 2),
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = new SolidColorBrush(color),
-        };
-
-        var content = new Grid { ColumnSpacing = gap };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.Children.Add(stripeBar);
-        EnableTitleDoubleClick(text, () => EditEventAsync(bar.Event));
-        Grid.SetColumn(text, 1);
-        content.Children.Add(text);
-
-        var radius = Math.Min(4, Math.Round(laneHeight / 4));
-        var pill = new Border
-        {
-            Height = laneHeight,
-            CornerRadius = new CornerRadius(radius),
-            Padding = new Thickness(Math.Round(3 * scale), 0, Math.Round(3 * scale), 0),
-            // 左缘 6 = 格子内边距 5 + 边框 1，与单日 chip 左缘重合；
-            // 在本格结束的色条右缘同样留 6，尾部才能与单日 chip 的圆角右缘对齐。
-            Margin = new Thickness(6, 0, bar.RoundedEnd ? 6 : 0, 0),
-            Background = new SolidColorBrush(fill),
-            Child = content,
-            CanDrag = true,
-        };
+        var pill = BuildMonthEventPill(bar.Event, scale);
+        // 只调整跨列的外边距与圆角；内部和单日日程使用同一个组件。
+        pill.Margin = new Thickness(bar.RoundedStart ? 6 : 0, 0, bar.RoundedEnd ? 6 : 0, 0);
+        pill.CornerRadius = new CornerRadius(bar.RoundedStart ? 4 : 0, bar.RoundedEnd ? 4 : 0,
+            bar.RoundedEnd ? 4 : 0, bar.RoundedStart ? 4 : 0);
+        pill.VerticalAlignment = VerticalAlignment.Top;
         ToolTipService.SetToolTip(pill, FormatEventTooltip(bar.Event));
 
         // 记录右键落点在色条内的横向位置，用来判断点的是哪一列。
@@ -3117,7 +3065,7 @@ public sealed partial class CalendarWindow : UserControl
     /// 格子里的定时日程：用「淡色填充 + 细圆头色条」的胶囊，和待办的空心圆区分开，
     /// 但仍按时间与待办混排。
     /// </summary>
-    private UIElement BuildEventChip(CalendarEvent evt, double scale, DateTime? anchorDate = null)
+    private Border BuildMonthEventPill(CalendarEvent evt, double scale)
     {
         var color = ParseCalendarColor(evt.Color);
         var dark = _settings is null || Appearance.IsDark((ThemeMode)_settings.Current.ThemeMode);
@@ -3138,6 +3086,8 @@ public sealed partial class CalendarWindow : UserControl
         var title = new TextBlock
         {
             Text = evt.Summary,
+            // 行框含字体留白，给字形做视觉校正，使其与左侧竖线居中，且不影响行高。
+            RenderTransform = new TranslateTransform { Y = -scale },
             FontSize = Math.Round(9.5 * scale * CalendarFontFactor(), 1),
             MaxLines = 1,
             TextTrimming = TextTrimming.Clip,
@@ -3149,17 +3099,20 @@ public sealed partial class CalendarWindow : UserControl
         Grid.SetColumn(title, 1);
         grid.Children.Add(title);
 
-        var chip = new Border
+        return new Border
         {
             CornerRadius = new CornerRadius(4),
-            // 左内边距 4 + 色条 + 间距，正好等于待办圆环（色条宽 + 4）占的宽度，
-            // 两类条目的文字左缘因此严格重合。
             Padding = new Thickness(4, 1, 3, 1),
             Background = new SolidColorBrush(fill),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             CanDrag = true,
             Child = grid,
         };
+    }
+
+    private UIElement BuildEventChip(CalendarEvent evt, double scale, DateTime? anchorDate = null)
+    {
+        var chip = BuildMonthEventPill(evt, scale);
         chip.DragStarting += (_, args) =>
         {
             _draggedEntry = null;

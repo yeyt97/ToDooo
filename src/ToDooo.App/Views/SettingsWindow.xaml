@@ -1542,31 +1542,30 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="4">
+                                <StackPanel Spacing="2">
                                     <TextBlock Style="{StaticResource LabelText}" Text="命令行入口（td）" />
                                     <TextBlock x:Name="AiCliStatusText" Style="{StaticResource HintText}"
-                                        IsTextSelectionEnabled="True"
-                                        Text="AI Agent 通过命令行 td 与运行中的 ToDooo 通信，写入待办与日程后会立即同步到界面与提醒。" />
+                                        IsTextSelectionEnabled="True" Text="Agent 通过 td 读写待办与日程。" />
                                 </StackPanel>
                                 <Button x:Name="CopyCliPathButton" Grid.Column="1" VerticalAlignment="Center"
                                     Click="CopyCliPath_Click" Content="复制路径" />
                             </Grid>
                         </Border>
 
-                        <!--  从 GitHub 安装（支持自动更新）  -->
+                        <!--  安装 Skill：方式一  -->
                         <Border Style="{StaticResource SettingCard}">
-                            <StackPanel Spacing="10">
+                            <StackPanel Spacing="8">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="2">
-                                        <TextBlock Style="{StaticResource LabelText}" Text="从 GitHub 安装 Skill（支持自动更新）" />
-                                        <TextBlock Style="{StaticResource HintText}"
-                                            Text="推荐：在支持 Skill 管理的工具（如 Magpie、skills CLI）中直接填写仓库 yeyt97/ToDooo，后续上游更新会自动同步。" />
+                                        <TextBlock Style="{StaticResource LabelText}" Text="方式一 · 命令行安装" />
+                                        <TextBlock Style="{StaticResource HintText}" Text="支持自动更新，推荐。" />
                                     </StackPanel>
                                     <Button x:Name="CopySkillInstallButton" Grid.Column="1" VerticalAlignment="Center"
+                                        Style="{StaticResource AccentButtonStyle}"
                                         Click="CopySkillInstall_Click" Content="复制命令" />
                                 </Grid>
                                 <TextBlock Style="{StaticResource HintText}" IsTextSelectionEnabled="True"
@@ -1575,21 +1574,19 @@
                             </StackPanel>
                         </Border>
 
-                        <!--  安装 Skill 提示词  -->
+                        <!--  安装 Skill：方式二  -->
                         <Border Style="{StaticResource SettingCard}">
-                            <StackPanel Spacing="12">
+                            <StackPanel Spacing="8">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="2">
-                                        <TextBlock Style="{StaticResource LabelText}" Text="让 Agent 安装 Skill" />
-                                        <TextBlock Style="{StaticResource HintText}"
-                                            Text="复制下面这段提示词发给你的 AI Agent（Claude Code、Codex、Cursor 等），它会自动创建 ToDooo 技能并验证连通性。" />
+                                        <TextBlock Style="{StaticResource LabelText}" Text="方式二 · 交给 Agent" />
+                                        <TextBlock Style="{StaticResource HintText}" Text="把提示词发给 Agent，让它自己装。" />
                                     </StackPanel>
                                     <Button x:Name="CopyAiPromptButton" Grid.Column="1" VerticalAlignment="Center"
-                                        Style="{StaticResource AccentButtonStyle}"
                                         Click="CopyAiPrompt_Click" Content="复制提示词" />
                                 </Grid>
 
@@ -1597,7 +1594,7 @@
                                     IsReadOnly="True"
                                     AcceptsReturn="True"
                                     TextWrapping="Wrap"
-                                    MaxHeight="240"
+                                    MaxHeight="180"
                                     FontSize="12.5"
                                     ScrollViewer.VerticalScrollBarVisibility="Auto" />
                             </StackPanel>
@@ -1609,7 +1606,7 @@
                                 <TextBlock Style="{StaticResource LabelText}" Text="常用命令" />
                                 <TextBlock Style="{StaticResource HintText}" IsTextSelectionEnabled="True"
                                     FontFamily="Consolas" FontSize="12"
-                                    Text="td status&#x0a;td todo add 交周报 --due &quot;明天 9:00&quot; --important&#x0a;td todo list --filter open&#x0a;td cal add 组会 --start &quot;明天 15:00&quot; --location 3楼&#x0a;td schema --json" />
+                                    Text="td status&#x0a;td todo add 交周报 --due &quot;明天 9:00&quot;&#x0a;td todo list --filter open&#x0a;td cal add 组会 --start &quot;明天 15:00&quot;&#x0a;td schema --json" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

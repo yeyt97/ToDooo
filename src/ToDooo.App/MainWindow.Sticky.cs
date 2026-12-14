@@ -233,6 +233,7 @@ public sealed partial class MainWindow
         var note = _stickyStore.Create(snapshot.Color);
         note.Content = snapshot.Content;
         note.Pinned = snapshot.Pinned;
+        note.ShowInTaskbar = snapshot.ShowInTaskbar;
         note.FontSize = snapshot.FontSize;
         note.X = snapshot.X;
         note.Y = snapshot.Y;

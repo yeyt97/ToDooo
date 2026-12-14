@@ -112,6 +112,8 @@ public sealed partial class StickyNoteWindow : Window
         EditorBox.FontSize = Math.Clamp(_note.FontSize, 11.0, 22.0);
         EditorBox.Text = _note.Content ?? string.Empty;
         UpdateWordCount();
+        UpdateTaskbarMenu();
+        SetTaskbarPresence(_note.ShowInTaskbar);
 
         // 顶栏图标不随窗口失焦变淡：便签常年挂在桌面上，一失焦就灰一片反而更花。
         HeaderBar.Opacity = 1.0;
@@ -280,13 +282,13 @@ public sealed partial class StickyNoteWindow : Window
                 _leaveTicks = 0;
             }
 
-            if (_taskbarPresence != minimized)
+            if (_taskbarPresence != (_note.ShowInTaskbar || minimized))
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!_closing && NativeMethods.IsWindowVisible(_hwnd) && NativeMethods.IsIconic(_hwnd) == minimized)
+                    if (!_closing && NativeMethods.IsWindowVisible(_hwnd))
                     {
-                        SetTaskbarPresence(minimized);
+                        SetTaskbarPresence(_note.ShowInTaskbar || NativeMethods.IsIconic(_hwnd));
                     }
                 });
             }
@@ -318,6 +320,12 @@ public sealed partial class StickyNoteWindow : Window
             ? (style & ~NativeMethods.WS_EX_TOOLWINDOW) | NativeMethods.WS_EX_APPWINDOW
             : (style & ~NativeMethods.WS_EX_APPWINDOW) | NativeMethods.WS_EX_TOOLWINDOW;
         NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(style));
+
+        if (!NativeMethods.IsWindowVisible(_hwnd))
+        {
+            // 构造期间只配置窗口样式，等调用方正常显示便签。
+            return;
+        }
 
         if (!desired)
         {
@@ -742,6 +750,20 @@ public sealed partial class StickyNoteWindow : Window
         ApplyVisualTheme();
         CancelHidingIfPinned();
         _store.SaveMeta();
+    }
+
+    private void UpdateTaskbarMenu()
+    {
+        ShowInTaskbarIcon.Glyph = _note.ShowInTaskbar ? "\uE890" : "\uED1A";
+        ShowInTaskbarMenuItem.Text = _note.ShowInTaskbar ? "从任务栏隐藏" : "在任务栏显示";
+    }
+
+    private void ShowInTaskbar_Click(object sender, RoutedEventArgs e)
+    {
+        _note.ShowInTaskbar = !_note.ShowInTaskbar;
+        UpdateTaskbarMenu();
+        _store.SaveMeta(notify: false);
+        SetTaskbarPresence(_note.ShowInTaskbar || NativeMethods.IsIconic(_hwnd));
     }
 
     private void NewNoteButton_Click(object sender, RoutedEventArgs e) => _onCreateNew(_note);

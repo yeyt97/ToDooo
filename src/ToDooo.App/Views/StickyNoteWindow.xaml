@@ -163,6 +163,14 @@
                             <FontIcon Glyph="&#xE700;" FontSize="12.5" />
                             <Button.Flyout>
                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem
+                                        x:Name="ShowInTaskbarMenuItem"
+                                        Text="在任务栏显示"
+                                        Click="ShowInTaskbar_Click">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon x:Name="ShowInTaskbarIcon" Glyph="&#xED1A;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
                                     <MenuFlyoutItem Text="转为待办" Click="ConvertToTodo_Click">
                                         <MenuFlyoutItem.Icon>
                                             <FontIcon Glyph="&#xE73E;" />

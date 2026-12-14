@@ -13,6 +13,8 @@ public sealed class StickyNote
 
     public bool Pinned { get; set; }
 
+    public bool ShowInTaskbar { get; set; }
+
     public bool Visible { get; set; } = true;
 
     public int? X { get; set; }

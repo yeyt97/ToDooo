@@ -749,6 +749,19 @@ public sealed partial class MainWindow : Window
     private bool _subtaskDragActive;
     private bool _pressOnSubtask;
 
+    private void UpdateTodoReorderAvailability()
+    {
+        var enabled = !_pressOnSubtask && !_subtaskDragActive;
+        TodoList.CanReorderItems = enabled;
+        TodoList.CanDragItems = enabled;
+    }
+
+    private void EndSubtaskPress(object sender, PointerRoutedEventArgs e)
+    {
+        _pressOnSubtask = false;
+        UpdateTodoReorderAvailability();
+    }
+
     private void SubtaskRow_DragStarting(UIElement sender, DragStartingEventArgs args)
     {
         if (sender is FrameworkElement { DataContext: SubtaskItem subtask })
@@ -756,6 +769,7 @@ public sealed partial class MainWindow : Window
             _draggedSubtask = subtask;
             _draggedOwner = FindOwnerTodo(sender);
             _subtaskDragActive = true;
+            UpdateTodoReorderAvailability();
             if (sender is Grid row)
             {
                 // 拖动中的行给一块圆角底色，别让它只是半透明地悬在空中。
@@ -781,11 +795,13 @@ public sealed partial class MainWindow : Window
     // 子任务拖动时整个窗口都接受移动，避免指针划过行间空隙时闪“禁止”图标。
     private void Root_DragOver(object sender, DragEventArgs e)
     {
-        if (!_subtaskDragActive)
+        if (!_subtaskDragActive || !e.DataView.Properties.ContainsKey(SubtaskDragKey))
         {
             return;
         }
 
+        ClearSubtaskDropMarker();
+        e.Handled = true;
         e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
         e.DragUIOverride.IsCaptionVisible = false;
         e.DragUIOverride.IsGlyphVisible = false;
@@ -793,11 +809,13 @@ public sealed partial class MainWindow : Window
 
     private void Root_Drop(object sender, DragEventArgs e)
     {
-        _calendarHostWindow?.Calendar.EndExternalDrag();
-        if (_draggedOwner is { } owner && _draggedSubtask is not null)
+        if (!_subtaskDragActive || !e.DataView.Properties.ContainsKey(SubtaskDragKey))
         {
-            ViewModel.CommitSubtaskOrder(owner);
+            return;
         }
+
+        e.Handled = true;
+        ClearSubtaskDropMarker();
     }
 
     private Grid? _draggedRow;
@@ -830,63 +848,106 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        e.Handled = true;
         e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
         e.DragUIOverride.IsCaptionVisible = false;
         e.DragUIOverride.IsGlyphVisible = false;
 
-        // 和主任务拖排序一样：拖到哪一行，行就实时让位。
-        if (_draggedSubtask is not { } dragged ||
-            sender is not Grid row ||
-            row.DataContext is not SubtaskItem target ||
-            dragged == target ||
-            FindOwnerTodo(row) is not { } item)
+        if (sender is Grid row && TryGetSubtaskDropIndex(row, e, out var index) &&
+            _draggedOwner is { } owner && _draggedSubtask is { } dragged &&
+            index != owner.Subtasks.IndexOf(dragged))
         {
-            return;
+            SetSubtaskDropMarker(row, e.GetPosition(row).Y > row.ActualHeight / 2);
         }
-
-        var list = item.Subtasks;
-        var from = list.IndexOf(dragged);
-        var to = list.IndexOf(target);
-        if (from < 0 || to < 0)
+        else
         {
-            return;
+            ClearSubtaskDropMarker();
         }
-
-        var point = e.GetPosition(row);
-        var index = point.Y <= row.ActualHeight / 2 ? to : to + 1;
-        if (from < index)
-        {
-            index--;
-        }
-
-        ViewModel.MoveSubtaskLive(item, dragged, index);
     }
 
     private void SubtaskRow_DropCompleted(UIElement sender, DropCompletedEventArgs args)
     {
+        ClearSubtaskDropMarker();
         RestoreDraggedRowVisual();
         sender.Opacity = 1;
         _draggedSubtask = null;
         _draggedOwner = null;
         _subtaskDragActive = false;
+        _pressOnSubtask = false;
+        UpdateTodoReorderAvailability();
         _calendarHostWindow?.Calendar.EndExternalDrag();
     }
 
     private void SubtaskRow_Drop(object sender, DragEventArgs e)
     {
-        if (_draggedSubtask is not { } dragged ||
-            sender is not Grid row ||
-            !e.DataView.Properties.ContainsKey(SubtaskDragKey) ||
-            row.DataContext is not SubtaskItem target ||
-            dragged == target ||
-            FindOwnerTodo(row) is not { } item)
+        if (!e.DataView.Properties.ContainsKey(SubtaskDragKey))
         {
             return;
         }
 
-        // 顺序已经在 DragOver 里实时排好，这里只落库。
-        ViewModel.CommitSubtaskOrder(item);
-        _draggedSubtask = null;
+        e.Handled = true;
+        ClearSubtaskDropMarker();
+        if (sender is Grid row && TryGetSubtaskDropIndex(row, e, out var index) &&
+            _draggedOwner is { } owner && _draggedSubtask is { } dragged)
+        {
+            // 先结束系统拖放，再改 ItemsSource，避免重建源行时丢失 DropCompleted。
+            DispatcherQueue.TryEnqueue(() => ViewModel.MoveSubtaskTo(owner, dragged, index));
+        }
+    }
+
+    private bool TryGetSubtaskDropIndex(Grid row, DragEventArgs e, out int index)
+    {
+        index = -1;
+        if (_draggedOwner is not { } owner || _draggedSubtask is not { } dragged ||
+            row.DataContext is not SubtaskItem target || ReferenceEquals(dragged, target) ||
+            !ReferenceEquals(FindOwnerTodo(row), owner) ||
+            (owner.IsCompletedSubtasksFolded && dragged.IsDone != target.IsDone))
+        {
+            return false;
+        }
+
+        var from = owner.Subtasks.IndexOf(dragged);
+        var to = owner.Subtasks.IndexOf(target);
+        if (from < 0 || to < 0)
+        {
+            return false;
+        }
+
+        var slot = e.GetPosition(row).Y > row.ActualHeight / 2 ? to + 1 : to;
+        index = from < slot ? slot - 1 : slot;
+        return true;
+    }
+
+    private Border? _subtaskDropMarker;
+    private Grid? _subtaskDropMarkerRow;
+
+    private void SetSubtaskDropMarker(Grid row, bool after)
+    {
+        if (!ReferenceEquals(_subtaskDropMarkerRow, row))
+        {
+            ClearSubtaskDropMarker();
+            _subtaskDropMarkerRow = row;
+            _subtaskDropMarker = new Border
+            {
+                Height = 2,
+                Background = PaletteBrush("AccentBrush"),
+                IsHitTestVisible = false,
+            };
+            Grid.SetColumnSpan(_subtaskDropMarker, row.ColumnDefinitions.Count);
+            row.Children.Add(_subtaskDropMarker);
+        }
+
+        _subtaskDropMarker!.VerticalAlignment = after ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+    }
+
+    private void ClearSubtaskDropMarker()
+    {
+        if (_subtaskDropMarker is { } marker)
+        {
+            _subtaskDropMarkerRow?.Children.Remove(marker);
+        }
+        _subtaskDropMarker = null;
+        _subtaskDropMarkerRow = null;
     }
 
     private static bool IsInsideTagged(DependencyObject? start, string tag)
@@ -1659,12 +1720,16 @@ public sealed partial class MainWindow : Window
 
     private void TodoList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
     {
-        _calendarHostWindow?.Calendar.EndExternalDrag();
-        var ordered = ViewModel.Items.ToList();
         var previous = _pendingReorderSnapshot;
         _pendingReorderSnapshot = null;
+        if (previous is null)
+        {
+            return;
+        }
 
-        if (previous is not null && !ordered.SequenceEqual(previous))
+        _calendarHostWindow?.Calendar.EndExternalDrag();
+        var ordered = ViewModel.Items.ToList();
+        if (!ordered.SequenceEqual(previous))
         {
             _quickUndoStack.Push(("拖动排序", () => ViewModel.RestoreReorder(previous)));
         }

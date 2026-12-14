@@ -736,24 +736,6 @@ public sealed partial class MainViewModel : ObservableObject
         NotifyDataChanged();
     }
 
-    /// <summary>拖动过程中的实时换位：只动内存里的顺序，松手时才落库。</summary>
-    public void MoveSubtaskLive(TodoItem item, SubtaskItem subtask, int index)
-    {
-        var from = item.Subtasks.IndexOf(subtask);
-        if (from < 0)
-        {
-            return;
-        }
-
-        index = Math.Clamp(index, 0, item.Subtasks.Count - 1);
-        if (from != index)
-        {
-            item.Subtasks.Move(from, index);
-        }
-    }
-
-    public void CommitSubtaskOrder(TodoItem item) => PersistSubtaskOrders(item);
-
     public void MoveSubtaskTo(TodoItem item, SubtaskItem subtask, int index)
     {
         var from = item.Subtasks.IndexOf(subtask);
@@ -770,6 +752,11 @@ public sealed partial class MainViewModel : ObservableObject
 
         item.Subtasks.Move(from, index);
         PersistSubtaskOrders(item);
+        // 折叠已完成项时，绑定的是 LINQ 投影，收不到 Subtasks 的 Move 通知。
+        if (item.IsCompletedSubtasksFolded)
+        {
+            item.OnVisibleSubtaskOrderChanged();
+        }
     }
 
     private void PersistSubtaskOrders(TodoItem item)

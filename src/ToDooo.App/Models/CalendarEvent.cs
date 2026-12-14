@@ -85,4 +85,16 @@ public sealed class CalendarEvent
     public DateTime? LastModified { get; set; }
 
     public DateTime EndOrDefault => EndAt ?? StartAt.AddMinutes(30);
+
+    public bool OccursOn(DateTime date)
+    {
+        var dayStart = date.Date;
+        if (EndAt is not { } end || end <= StartAt)
+        {
+            return StartAt.Date == dayStart;
+        }
+
+        // iCalendar 的 DTEND 不包含在日程内，午夜结束不占用次日。
+        return StartAt.Date <= dayStart && dayStart < end;
+    }
 }

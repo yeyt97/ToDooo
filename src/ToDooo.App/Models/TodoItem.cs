@@ -215,6 +215,8 @@ public partial class TodoItem : ObservableObject
     // 草稿输入框是否在场只影响空白处点击能否展开，不牵动子任务区的其他派生状态。
     partial void OnSubtaskAddActiveChanged(bool value) => OnPropertyChanged(nameof(CanExpandSubtasks));
 
+    internal void OnVisibleSubtaskOrderChanged() => OnPropertyChanged(nameof(VisibleSubtasks));
+
     public void RaiseSubtasksChanged()
     {
         OnPropertyChanged(nameof(HasSubtasks));

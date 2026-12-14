@@ -1824,19 +1824,7 @@ public sealed partial class CalendarWindow : UserControl
 
             rowGrid.Children.Add(dateStack);
 
-            var dayEvents = _events
-                .Where(evt =>
-                {
-                    var start = evt.StartAt.Date;
-                    var end = (evt.EndAt ?? evt.StartAt).Date;
-                    if (evt.IsAllDay && end <= start)
-                    {
-                        end = start;
-                    }
-
-                    return date >= start && date <= end;
-                })
-                .ToList();
+            var dayEvents = EventsForDate(date).ToList();
 
             if (entries is { Count: > 0 } || dayEvents.Count > 0)
             {
@@ -3347,17 +3335,7 @@ public sealed partial class CalendarWindow : UserControl
 
     /// <summary>某天覆盖到的日程（跨日与全天按区间判断）。</summary>
     private IEnumerable<CalendarEvent> EventsForDate(DateTime date) =>
-        _events.Where(evt =>
-        {
-            var start = evt.StartAt.Date;
-            var end = (evt.EndAt ?? evt.StartAt).Date;
-            if (evt.IsAllDay && end <= start)
-            {
-                end = start;
-            }
-
-            return date >= start && date <= end;
-        });
+        _events.Where(evt => evt.OccursOn(date));
 
     private void ShowSelectedDay(List<CalendarEntry> entries)
     {

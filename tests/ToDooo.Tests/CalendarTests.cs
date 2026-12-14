@@ -5,6 +5,31 @@ using Xunit;
 
 namespace ToDooo.Tests;
 
+public class CalendarEventDateTests
+{
+    [Theory]
+    [InlineData(true, 13, 0, 14, 0, 13, true)]
+    [InlineData(true, 13, 0, 14, 0, 14, false)]
+    [InlineData(true, 13, 0, 15, 0, 14, true)]
+    [InlineData(true, 13, 0, 15, 0, 15, false)]
+    [InlineData(false, 13, 22, 14, 0, 14, false)]
+    [InlineData(false, 13, 22, 14, 1, 14, true)]
+    [InlineData(false, 14, 16, 14, 17, 14, true)]
+    [InlineData(true, 13, 0, 13, 0, 13, true)]
+    public void OccursOn_UsesExclusiveEnd(
+        bool allDay, int startDay, int startHour, int endDay, int endHour, int queriedDay, bool expected)
+    {
+        var evt = new CalendarEvent
+        {
+            IsAllDay = allDay,
+            StartAt = new DateTime(2026, 12, startDay, startHour, 0, 0),
+            EndAt = new DateTime(2026, 12, endDay, endHour, 0, 0),
+        };
+
+        Assert.Equal(expected, evt.OccursOn(new DateTime(2026, 12, queriedDay)));
+    }
+}
+
 public class IcsCalendarTests
 {
     private const string Sample = """

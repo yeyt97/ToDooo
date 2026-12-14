@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using ToDooo.Helpers;
 using ToDooo.Interop;
 using ToDooo.Models;
 using ToDooo.Services;
@@ -143,7 +144,12 @@ public sealed partial class MainWindow : Window
         }
 
         var source = e.OriginalSource as DependencyObject;
-        _pressOnSubtask = IsInsideTagged(source, "SubtaskArea");
+        if (WindowDragHelper.IsPrimaryPointerPressed(Root, e))
+        {
+            _pressOnSubtask = IsInsideTagged(source, "SubtaskArea");
+            // 在拖动阈值触发前关闭外层列表的排序预览，防止主卡片跟着子任务让位。
+            UpdateTodoReorderAvailability();
+        }
 
         if (_subtaskAddBox is { } addBox &&
             !IsInsideTagged(source, "SubtaskAddBox") &&
@@ -292,6 +298,7 @@ public sealed partial class MainWindow : Window
 
     private void Root_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        EndSubtaskPress(sender, e);
         if (_resizeHit == 0)
         {
             return;

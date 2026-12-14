@@ -114,6 +114,10 @@ public sealed partial class MainWindow : Window
             UIElement.PointerReleasedEvent,
             new PointerEventHandler(Root_PointerReleased),
             handledEventsToo: true);
+        Root.AddHandler(
+            UIElement.PointerCanceledEvent,
+            new PointerEventHandler(EndSubtaskPress),
+            handledEventsToo: true);
 
         // XAML 的 LostFocus 在窗口整体失活时不会触发，这里补一次全局失焦提交。
         Activated += MainWindow_Activated;
